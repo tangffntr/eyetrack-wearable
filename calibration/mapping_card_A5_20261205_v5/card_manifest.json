@@ -1,0 +1,102 @@
+{
+  "paper": "A5 portrait 148.5 x 210 mm; print actual size 100%; duplex short-edge flip",
+  "field_size_mm": [
+    112,
+    112
+  ],
+  "target_coordinates_normalized_to_field": {
+    "fit": {
+      "1": [
+        0.15,
+        0.15
+      ],
+      "2": [
+        0.5,
+        0.15
+      ],
+      "3": [
+        0.85,
+        0.15
+      ],
+      "4": [
+        0.15,
+        0.5
+      ],
+      "5": [
+        0.5,
+        0.5
+      ],
+      "6": [
+        0.85,
+        0.5
+      ],
+      "7": [
+        0.15,
+        0.85
+      ],
+      "8": [
+        0.5,
+        0.85
+      ],
+      "9": [
+        0.85,
+        0.85
+      ]
+    },
+    "validation": {
+      "V1": [
+        0.325,
+        0.325
+      ],
+      "V2": [
+        0.675,
+        0.325
+      ],
+      "V3": [
+        0.675,
+        0.675
+      ],
+      "V4": [
+        0.325,
+        0.675
+      ],
+      "V5": [
+        0.5,
+        0.5
+      ]
+    }
+  },
+  "operator_sequence_fit": [
+    5,
+    1,
+    3,
+    7,
+    9,
+    2,
+    8,
+    4,
+    6
+  ],
+  "operator_sequence_validation": [
+    "V1",
+    "V2",
+    "V3",
+    "V4",
+    "V5"
+  ],
+  "operator_method": "Another person points to the card centre with a thin pointer, then moves it out of view; wearer fixates after the pointer is removed. Keep the card, head and glasses fixed.",
+  "center_distance_fit_mm": {
+    "horizontal": 28,
+    "vertical": 42
+  },
+  "targets_fit_seconds": 4,
+  "targets_validation_seconds": 3,
+  "recommendation": "Clamp/prop card in fixed plane. If hand-held motion is unavoidable, track four corner fiducials in the scene and use frame-specific homography before pairing gaze. This demo does not yet implement that tracking.",
+  "warning": "Keep the printed card fixed during this demo. Corner marks do not currently implement automatic moving-card homography compensation.",
+  "corner_labels": {
+    "A": "bottom-left",
+    "B": "bottom-right",
+    "C": "top-left",
+    "D": "top-right"
+  }
+}

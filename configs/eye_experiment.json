@@ -1,0 +1,29 @@
+{
+  "recording_dir": "UVC-dual-1796307558329",
+  "eye_video": "eye.mjpeg",
+  "eye_index": "eye-frames.csv",
+  "expected_resolution": [320, 240],
+  "camera": {
+    "parameter_source": "assumed_not_calibrated",
+    "focal_length_px": 320.0,
+    "sensitivity_focal_lengths_px": [240.0, 400.0],
+    "distortion_correction": "none_unknown",
+    "note": "Exploratory focal lengths only; not measured camera intrinsics. Model coordinates and pupil size are not validated physical measurements."
+  },
+  "detector_2d": {
+    "min_confidence": 0.6,
+    "min_axis_px": 20.0,
+    "max_axis_px": 180.0,
+    "median_blur_size": 7,
+    "native_properties": {}
+  },
+  "model_3d": {
+    "min_confidence": 0.6,
+    "min_model_confidence": 0.5,
+    "warmup_seconds": 5.0,
+    "max_input_gap_seconds": 0.1
+  },
+  "preview_fps": 30.0,
+  "render_previews": true,
+  "output_dir": "outputs"
+}

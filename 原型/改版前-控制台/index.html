@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>控制台 · 穿戴式眼动</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="console.css">
+</head>
+<body data-tab="live">
+<header>
+  <h1>穿戴式眼动 · 控制台</h1>
+  <span class="badge" id="serverBadge">前端预览</span>
+  <nav class="tabs">
+    <button data-tab="offline">离线处理</button>
+    <button data-tab="live" class="active">现场实时预览</button>
+  </nav>
+</header>
+<main>
+  <div class="notice">
+    这是<strong>前端预览</strong>：界面、按钮和操作流程是真的；相机画面来自录像 <span id="recordingName">—</span> 的回放，
+    相机列表和标定结果是示例。离线处理一栏只演示流程，不实际处理文件。
+  </div>
+
+  <section class="tab" id="tab-offline">
+    <div class="grid narrow">
+      <div>
+        <div class="card">
+          <h2><span class="step">1</span>选择录像并分析</h2>
+          <div class="drop" id="drop">把手机录的 <b>UVC-dual-….zip</b> 拖到这里<small>，或者点这里选择 zip、填写录像文件夹的路径</small></div>
+          <div class="row" style="margin-top:14px">
+            <label>标定方式
+              <select id="calMode">
+                <option value="auto">自动识别</option>
+                <option value="card">卡片标定</option>
+                <option value="slides">幻灯片标定</option>
+              </select>
+            </label>
+            <label>卡片距离（厘米，卡片标定用）<input type="number" id="cardDistance" placeholder="例如 55"></label>
+            <button id="analyze" class="primary">分析录像</button>
+          </div>
+          <p class="muted" id="picked">还没有选择录像。</p>
+        </div>
+        <div class="card">
+          <h2><span class="step">2</span>处理进度<small id="jobState">未开始</small></h2>
+          <ol class="steps" id="steps">
+            <li><span class="dot"></span>识别标定方式<small>—</small></li>
+            <li><span class="dot"></span>眼动检测（二维 + 三维）<small>—</small></li>
+            <li><span class="dot"></span>标定与准确度报告<small>—</small></li>
+            <li><span class="dot"></span>生成三个视频<small>—</small></li>
+          </ol>
+          <div class="bar"><i id="jobBar"></i></div>
+          <div class="muted" id="jobDetail"></div>
+        </div>
+        <div class="card">
+          <h2><span class="step">3</span>任务段（第三个视频取哪一段）</h2>
+          <div class="row">
+            <label>起点（秒）<input type="number" id="gazeStart" value="38.7" step="0.1" disabled></label>
+            <label>终点（秒，留空表示到结尾）<input type="number" id="gazeEnd" placeholder="到结尾" step="0.1" disabled></label>
+            <button id="renderVideos" class="primary" disabled>生成视频</button>
+          </div>
+          <p class="muted">分析完成后会填入建议的起点：最后一个标定停留段结束后 0.5 秒。可以改。</p>
+          <div id="accuracy" class="hidden">
+            <div class="stats">
+              <div class="stat"><b id="accInSample">—</b><span>拟合点误差 中位数</span></div>
+              <div class="stat"><b id="accCross">—</b><span>留一交叉验证 中位数</span></div>
+              <div class="stat"><b id="accHeld">—</b><span>独立检验点误差 中位数</span></div>
+            </div>
+            <div class="muted" id="accuracyNote"></div>
+          </div>
+        </div>
+      </div>
+      <div class="card sticky">
+        <h2>生成的视频</h2>
+        <div class="videos">
+          <figure><img src="/example/still?name=pupil" alt=""><figcaption>01_二维瞳孔椭圆.mp4<small>眼相机画面，叠加检测到的瞳孔椭圆</small></figcaption></figure>
+          <figure><img src="/example/still?name=model" alt=""><figcaption>02_三维眼模型.mp4<small>左边是眼相机画面，右边是三维眼球模型的动画和读数</small></figcaption></figure>
+          <figure><img src="/example/still?name=gaze" alt=""><figcaption>03_场景注视叠加.mp4<small>场景相机画面，加琥珀色注视气泡</small></figcaption></figure>
+        </div>
+        <p class="muted">这里是三个视频的画面截帧，来自 1796533539296 已有的结果。正式版在这一栏直接播放。</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="tab" id="tab-live">
+    <div class="grid">
+      <div>
+        <div class="card">
+          <h2><span class="step">1</span>相机</h2>
+          <div class="row">
+            <label>场景相机
+              <select id="sceneCamera"><option>（先点“检查相机”）</option></select>
+            </label>
+            <label>眼相机
+              <select id="eyeCamera"><option>（先点“检查相机”）</option></select>
+            </label>
+          </div>
+          <div class="row">
+            <button id="checkCameras">检查相机</button>
+            <button id="startCapture" class="primary" disabled>启动采集</button>
+            <button id="stopCapture" class="danger hidden">停止采集</button>
+          </div>
+          <div class="muted" id="cameraInfo">把两路相机接到电脑后，点“检查相机”列出设备和采集格式。</div>
+        </div>
+        <div class="card">
+          <h2><span class="step">2</span>显示</h2>
+          <div class="row">
+            <button id="openDisplay">打开显示窗口</button>
+            <span class="muted" id="displayState">显示窗口没有打开</span>
+          </div>
+          <p class="muted">把弹出的窗口拖到外接显示器，按 F11 全屏。标定目标和实时画面都显示在那个窗口里；这个页面是操作台。</p>
+        </div>
+        <div class="card">
+          <h2><span class="step">3</span>屏幕标定<small id="calState">还没有标定</small></h2>
+          <div class="row">
+            <button id="checkScreen" disabled>检查屏幕</button>
+            <button id="startCalibration" class="primary" disabled>开始标定（约 22 秒）</button>
+            <button id="loadMapping" disabled>载入已有标定</button>
+          </div>
+          <div class="muted" id="screenCheck" style="margin-top:10px">
+            先“检查屏幕”：佩戴者正对显示器坐好，显示器要完整出现在场景画面里。检查通过后再开始标定。
+          </div>
+          <div id="calProgress" class="hidden">
+            <div class="bar"><i id="calBar"></i></div>
+            <div class="muted" id="calProgressText"></div>
+          </div>
+          <div id="calResult" class="hidden"></div>
+        </div>
+        <div class="card">
+          <h2><span class="step">4</span>实时预览</h2>
+          <div class="row">
+            <button id="startPreview" class="primary" disabled>开始实时预览</button>
+            <button id="stopPreview" class="hidden">停回待机</button>
+          </div>
+          <div class="row">
+            <label class="switch"><input type="checkbox" id="record">同时录像</label>
+            <label class="switch"><input type="checkbox" id="eyeInset">眼相机小窗</label>
+            <label class="switch"><input type="checkbox" id="readouts">延迟和帧率读数</label>
+          </div>
+          <div class="row">
+            <label>气泡半径<input type="range" id="radius" min="36" max="140" step="2" value="72"></label>
+            <label>跟随速度<input type="range" id="followSpeed" min="4" max="30" step="1" value="12"></label>
+            <label>拖尾（毫秒）<input type="range" id="trailMs" min="0" max="500" step="10" value="200"></label>
+            <label>光晕<input type="range" id="glow" min="0" max="80" step="2" value="32"></label>
+          </div>
+          <p class="muted">气泡统一为琥珀色。眼镜挪动过后要重新标定；标定只对显示器所在的距离有效。</p>
+        </div>
+      </div>
+      <div>
+        <div class="card sticky">
+          <h2>实时画面<small id="captureState">采集没有启动</small></h2>
+          <div class="picture">
+            <div><canvas id="mini"></canvas><div class="muted" id="miniError"></div></div>
+            <div class="eye"><img id="eyeThumb" alt="眼相机画面"><div class="muted">眼相机</div></div>
+          </div>
+          <div class="stats">
+            <div class="stat"><b id="sceneFps">—</b><span>场景　帧/秒</span></div>
+            <div class="stat"><b id="eyeFps">—</b><span>眼相机　帧/秒</span></div>
+            <div class="stat"><b id="validRate">—</b><span>注视样本可用比例</span></div>
+          </div>
+          <div class="stats">
+            <div class="stat accent"><b id="latency">—</b><span>画面延迟约（毫秒）</span></div>
+            <div class="stat"><b id="drawFps">—</b><span>页面绘制　帧/秒</span></div>
+            <div class="stat"><b id="gazeStatus">—</b><span>最近的注视状态</span></div>
+          </div>
+        </div>
+        <div class="card">
+          <h2>运行记录</h2>
+          <ol class="log" id="log"></ol>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+<div class="toast hidden" id="toast"></div>
+<script src="bubble.js"></script>
+<script src="console.js"></script>
+</body>
+</html>

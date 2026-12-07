@@ -1,0 +1,459 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-zcode-design>
+<head>
+<meta charset="utf-8">
+<title>穿戴式眼动 · 控制台</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<style>
+:root {
+  --bg: #141414; --surface: #1b1b1b; --raise: #262626; --screen: #000000;
+  --fg: #ececec; --muted: #a6a6a6; --faint: #878787;
+  --line: rgba(255, 255, 255, 0.12); --line-strong: rgba(255, 255, 255, 0.3); --scrim: rgba(0, 0, 0, 0.76);
+  --accent: #f2a63c; --on-accent: #1a1205;
+  --ok: #7fd39a; --warn: #e9c46a; --danger: #f08a7e;
+  --font: "Bahnschrift", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif;
+  --r: 4px; --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px;
+  --bar-h: 56px; --panel-w: 380px; --control-h: 40px;
+}
+*, *::before, *::after { box-sizing: border-box; }
+html { height: 100%; background: var(--bg); }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 400 14px/1.6 var(--font); -webkit-font-smoothing: antialiased; overflow-x: hidden; }
+h1, h2, h3, p, ol, ul, dl, dd, figure { margin: 0; }
+ol, ul { padding: 0; list-style: none; }
+button, input, select { font: inherit; color: inherit; }
+button { letter-spacing: 0.02em; }
+[hidden] { display: none !important; }
+:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
+.sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
+.icon { width: 20px; height: 20px; flex: none; }
+.num { font-variant-numeric: tabular-nums; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.muted { color: var(--muted); }
+.note { font-size: 12px; line-height: 1.5; letter-spacing: 0.01em; color: var(--muted); }
+.note b { font-weight: 500; color: var(--fg); }
+.is-ok { color: var(--ok); } .is-warn { color: var(--warn); } .is-bad { color: var(--danger); }
+
+/* 顶栏 */
+.bar { position: sticky; top: 0; z-index: 20; height: var(--bar-h); display: flex; align-items: center; gap: var(--s4);
+       padding: 0 var(--s5); background: var(--bg); border-bottom: 1px solid var(--line); }
+.brand { display: flex; align-items: baseline; gap: var(--s2); white-space: nowrap; }
+.brand h1 { font-size: 16px; font-weight: 500; }
+.brand .sub { font-size: 12px; color: var(--muted); letter-spacing: 0.02em; }
+.modes { margin-left: auto; display: flex; border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; }
+.mode { height: 36px; padding: 0 var(--s4); border: 0; background: transparent; color: var(--muted); cursor: pointer; font-weight: 500; white-space: nowrap; }
+.mode + .mode { border-left: 1px solid var(--line); }
+.mode:hover { color: var(--fg); }
+.mode.is-on { background: var(--fg); color: var(--bg); }
+.conn { display: flex; align-items: center; gap: var(--s2); font-size: 12px; color: var(--muted); white-space: nowrap; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); flex: none; }
+.conn.is-live .dot { background: var(--accent); }
+.conn.is-bad .dot { background: var(--danger); }
+
+/* 现场实时预览：左边是画面和读数，右边是当前步骤 */
+#view-live { display: grid; grid-template-columns: minmax(0, 1fr) var(--panel-w); grid-template-rows: minmax(0, 1fr) auto;
+             grid-template-areas: "theatre panel" "readout panel"; height: calc(100vh - var(--bar-h)); }
+.theatre { grid-area: theatre; position: relative; margin: var(--s5) 0 0 var(--s5); background: var(--screen); border-radius: var(--r);
+           overflow: hidden; min-height: 0; }
+#stage, .slide { position: absolute; left: 0; top: 0; width: 100%; height: 100%; display: block; }
+.readout { grid-area: readout; display: flex; flex-wrap: wrap; gap: var(--s2) var(--s6); padding: var(--s2) var(--s5) var(--s3);
+           margin-top: var(--s3); border-top: 1px solid var(--line); }
+.readout .item { display: flex; align-items: baseline; gap: var(--s2); min-width: 0; }
+.readout .label { font-size: 12px; letter-spacing: 0.02em; color: var(--muted); white-space: nowrap; }
+.readout .value { font-size: 20px; font-weight: 500; font-variant-numeric: tabular-nums; min-width: 3.4ch; text-align: right; white-space: nowrap; }
+.readout .unit { font-size: 12px; color: var(--muted); white-space: nowrap; }
+.panel { grid-area: panel; border-left: 1px solid var(--line); overflow: auto; padding-bottom: var(--s6); }
+
+/* 画面上的浮层 */
+.empty { position: absolute; left: 0; top: 0; right: 0; bottom: 0; display: flex; flex-direction: column; align-items: center;
+         justify-content: center; gap: var(--s3); padding: var(--s6); text-align: center; background: var(--bg); }
+.empty h2 { font-size: 32px; font-weight: 600; line-height: 1.2; letter-spacing: -0.01em; }
+.empty p { max-width: 44ch; font-size: 16px; color: var(--muted); }
+.wait { display: flex; align-items: center; justify-content: center; gap: var(--s2); height: 100%; color: var(--muted); }
+.spinner { width: 16px; height: 16px; border: 2px solid var(--line-strong); border-top-color: var(--fg); border-radius: 50%;
+           animation: spin 0.8s linear infinite; flex: none; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.stage-tools { position: absolute; top: var(--s2); right: var(--s2); display: flex; gap: var(--s2); }
+.on-stage { background: var(--scrim); border-color: transparent; opacity: 0.6; transition: opacity 0.15s; }
+.on-stage:hover, .on-stage:focus-visible { opacity: 1; }
+.hint { position: absolute; left: 50%; bottom: var(--s4); transform: translateX(-50%); padding: 6px 14px; border-radius: var(--r);
+        background: var(--scrim); font-size: 12px; color: var(--fg); white-space: nowrap; }
+kbd { font: inherit; font-size: 12px; padding: 1px 6px; border: 1px solid var(--line-strong); border-radius: 3px; }
+.eye { position: absolute; left: var(--s4); bottom: var(--s4); width: min(320px, 40%); aspect-ratio: 4 / 3; border-radius: var(--r); overflow: hidden; }
+.eye img, .eye canvas { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
+.hud { position: absolute; right: var(--s3); bottom: var(--s2); padding: 2px 10px; border-radius: var(--r); background: var(--scrim);
+       font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.fault { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); display: flex; flex-direction: column; align-items: center;
+         gap: var(--s3); padding: var(--s5); border-radius: var(--r); background: var(--scrim); text-align: center; max-width: 60ch; }
+.theatre.is-cover, .theatre:fullscreen { position: fixed; inset: 0; margin: 0; border-radius: 0; z-index: 100; }
+@media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 2s; } .btn, .switch input, .switch input::after { transition: none; } }
+
+/* 步骤列表：只有当前展开的一步显示控件 */
+.step { border-bottom: 1px solid var(--line); padding: 0 var(--s5); }
+.step-head { width: 100%; display: grid; grid-template-columns: var(--s6) 1fr auto var(--s4); align-items: center; gap: var(--s3);
+             min-height: 64px; padding: 0; border: 0; background: transparent; cursor: pointer; text-align: left; color: inherit; }
+.step-head:hover .title { text-decoration: underline; text-underline-offset: 4px; text-decoration-color: var(--line-strong); }
+.step-head .num { font-size: 20px; color: var(--faint); font-variant-numeric: tabular-nums; }
+.step-head .title { font-size: 16px; font-weight: 500; }
+.step-head .state { font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 6px; justify-self: end; text-align: right; }
+.step-head .state .icon { width: 14px; height: 14px; }
+.step-head .chev { width: 16px; height: 16px; color: var(--muted); transition: transform 0.15s; }
+.step-head[aria-expanded="true"] .chev { transform: rotate(180deg); }
+.step-head[aria-expanded="true"] .num, .step.is-done .num { color: var(--fg); }
+.step-body { display: none; padding: 0 0 var(--s5) var(--s6); }
+.step.is-open .step-body { display: block; }
+.row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--s3); }
+.row + .row, .row + .note, .note + .row, .note + .note, .row + .figures, .figures + .note { margin-top: var(--s3); }
+
+/* 控件 */
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: var(--s2); min-height: var(--control-h); padding: 0 var(--s4);
+       border: 1px solid var(--line-strong); border-radius: var(--r); background: transparent; color: var(--fg); cursor: pointer; font-weight: 500;
+       white-space: nowrap; transition: background 0.12s, border-color 0.12s, color 0.12s, transform 0.06s; }
+.btn:hover:not(:disabled) { background: var(--raise); border-color: var(--fg); }
+.btn:active:not(:disabled) { transform: translateY(1px); }
+.btn:disabled { color: var(--faint); border-color: var(--line); cursor: not-allowed; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.btn.primary:hover:not(:disabled) { background: var(--accent); border-color: var(--accent); filter: brightness(1.08); }
+.btn.primary:disabled { background: var(--raise); border-color: var(--line); color: var(--faint); filter: none; }
+.btn.quiet { border-color: transparent; color: var(--muted); }
+.btn.quiet:hover:not(:disabled) { border-color: transparent; color: var(--fg); }
+.btn.stop { color: var(--danger); }
+.btn.stop:hover:not(:disabled) { border-color: var(--danger); background: transparent; }
+.icon-btn { width: var(--control-h); padding: 0; }
+.field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.field > span { font-size: 12px; letter-spacing: 0.02em; color: var(--muted); }
+.field.grow { flex: 1 1 280px; }
+.field.grow input, .field.grow select { width: 100%; }
+#savedRow .field { flex: 1 1 150px; }
+select, input[type="number"], input[type="text"] { height: var(--control-h); padding: 0 var(--s3); background: var(--surface);
+       border: 1px solid var(--line-strong); border-radius: var(--r); color: var(--fg); min-width: 0; }
+select { min-width: 200px; max-width: 100%; }
+input[type="number"], input[type="text"] { width: 140px; font-variant-numeric: tabular-nums; }
+input::placeholder { color: var(--faint); }
+.switch { display: inline-flex; align-items: center; gap: var(--s2); min-height: var(--control-h); cursor: pointer; white-space: nowrap; }
+.switch input { appearance: none; -webkit-appearance: none; width: 36px; height: 20px; margin: 0; border-radius: 10px; background: var(--raise);
+                border: 1px solid var(--line-strong); position: relative; cursor: pointer; flex: none; transition: background 0.15s, border-color 0.15s; }
+.switch input::after { content: ""; position: absolute; left: 2px; top: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--muted);
+                       transition: transform 0.15s, background 0.15s; }
+.switch input:checked { background: var(--fg); border-color: var(--fg); }
+.switch input:checked::after { transform: translateX(16px); background: var(--bg); }
+input[type="range"] { width: 150px; height: var(--control-h); margin: 0; accent-color: var(--fg); }
+
+/* 标定结果 */
+.figures { display: flex; flex-wrap: wrap; gap: var(--s3) var(--s5); }
+.figure { display: flex; flex-direction: column; gap: 2px; }
+.figure .value { font-size: 24px; font-weight: 500; line-height: 1.3; font-variant-numeric: tabular-nums; }
+.figure .label { font-size: 12px; color: var(--muted); }
+.verdict { display: flex; align-items: flex-start; gap: var(--s2); }
+.verdict .icon { width: 18px; height: 18px; margin-top: 3px; }
+details { border-top: 1px solid var(--line); margin-top: var(--s3); }
+summary { min-height: var(--control-h); display: flex; align-items: center; gap: var(--s2); cursor: pointer; color: var(--muted); font-size: 12px; list-style: none; }
+summary::-webkit-details-marker { display: none; }
+summary::before { content: "+"; width: 12px; }
+details[open] summary::before { content: "\2212"; }
+table { width: 100%; border-collapse: collapse; font-size: 12px; }
+th, td { padding: 6px var(--s2); text-align: left; border-bottom: 1px solid var(--line); white-space: nowrap; }
+th { font-weight: 400; color: var(--muted); }
+th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; }
+.log { max-height: 200px; overflow: auto; font-size: 12px; line-height: 1.7; color: var(--muted); font-variant-numeric: tabular-nums; }
+.log li { display: flex; gap: var(--s2); }
+.log time { color: var(--faint); flex: none; }
+
+/* 离线处理 */
+#view-offline { display: grid; grid-template-columns: minmax(0, 1fr) 480px; gap: var(--s6); padding: var(--s5); align-items: start; }
+.sheet > section + section, .result > section + section { margin-top: var(--s5); padding-top: var(--s5); border-top: 1px solid var(--line); }
+.sheet h2 { font-size: 20px; font-weight: 500; margin-bottom: var(--s2); }
+.sheet h3, .result h3 { font-size: 16px; font-weight: 500; margin: var(--s5) 0 var(--s3); display: flex; align-items: baseline; gap: var(--s3); }
+.sheet h3 .stepno, .result h3 .stepno { font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.result > section:first-child h3 { margin-top: 0; }
+.drop { display: flex; align-items: center; gap: var(--s4); min-height: 112px; padding: var(--s4); border: 1px dashed var(--line-strong);
+       border-radius: var(--r); color: var(--muted); background: transparent; font: inherit; letter-spacing: 0; cursor: pointer;
+       transition: border-color 0.15s, color 0.15s; width: 100%; text-align: left; }
+.drop:hover, .drop.is-over { border-color: var(--fg); color: var(--fg); }
+.drop .icon { width: 24px; height: 24px; }
+.drop .text { display: flex; flex-direction: column; }
+.drop b { font-weight: 500; color: var(--fg); }
+.stages { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--s3); }
+.stage-track { height: 2px; background: var(--line); position: relative; overflow: hidden; }
+.stage-track i { position: absolute; left: 0; top: 0; bottom: 0; width: 100%; background: var(--fg); transform: scaleX(0); transform-origin: left center;
+                transition: transform 0.2s linear; }
+.stage-name { display: flex; justify-content: space-between; gap: var(--s2); margin-top: var(--s2); font-size: 12px; color: var(--muted); }
+.stage-name b { font-weight: 500; color: var(--faint); font-variant-numeric: tabular-nums; }
+.stage.is-running .stage-name, .stage.is-running .stage-name b, .stage.is-done .stage-name b { color: var(--fg); }
+.result { border-left: 1px solid var(--line); padding-left: var(--s6); min-height: 60vh; }
+.result .figure .value { font-size: 32px; letter-spacing: -0.01em; }
+.videos li { display: grid; grid-template-columns: 168px minmax(0, 1fr); gap: var(--s4); align-items: start; padding: var(--s3) 0; border-top: 1px solid var(--line); }
+.videos img { width: 168px; aspect-ratio: 16 / 9; object-fit: cover; display: block; border-radius: var(--r); background: var(--screen); }
+.videos .name { font-weight: 500; overflow-wrap: anywhere; }
+.videos li > div { min-width: 0; }
+.videos .meta { display: block; font-size: 12px; color: var(--muted); margin-top: 2px; }
+.videos .actions { display: flex; flex-wrap: wrap; gap: var(--s2); margin-top: var(--s3); }
+a.btn { text-decoration: none; }
+.ask { margin-top: var(--s3); padding: var(--s3) var(--s4); border: 1px solid var(--line-strong); border-left: 3px solid var(--fg); border-radius: var(--r); background: var(--surface); }
+.ask p { margin-bottom: var(--s3); }
+dialog.player { padding: 0; border: 1px solid var(--line-strong); border-radius: var(--r); background: var(--bg); color: var(--fg); max-width: 92vw; }
+dialog.player::backdrop { background: rgba(0, 0, 0, 0.82); }
+dialog.player video { display: block; max-width: 88vw; max-height: 76vh; background: var(--screen); }
+.player-bar { display: flex; align-items: center; justify-content: space-between; gap: var(--s4); padding: var(--s2) var(--s3) var(--s2) var(--s4); border-bottom: 1px solid var(--line); }
+
+/* 提示 */
+.toast { position: fixed; left: 50%; bottom: var(--s5); transform: translateX(-50%); z-index: 200; max-width: 72vw; padding: 10px var(--s4);
+         border-radius: var(--r); border: 1px solid var(--line-strong); background: var(--scrim); font-size: 14px; }
+body.theatre-open .toast { z-index: 200; }
+
+/* 窄屏：上下排列 */
+@media (max-width: 1100px) {
+  .bar { flex-wrap: wrap; height: auto; min-height: var(--bar-h); padding: var(--s2) var(--s5); gap: var(--s2) var(--s3); }
+  .modes { margin-left: auto; }
+  #view-live { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto auto; grid-template-areas: "theatre" "readout" "panel"; height: auto; }
+  .theatre { aspect-ratio: 16 / 9; margin: var(--s4) var(--s5) 0; }
+  .panel { border-left: 0; border-top: 1px solid var(--line); }
+  #view-offline { grid-template-columns: minmax(0, 1fr); }
+  .result { border-left: 0; padding-left: 0; border-top: 1px solid var(--line); padding-top: var(--s5); min-height: 0; }
+  .stages { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+/* 手机：左右留白收到 16 像素，画面、读数和顶栏的左边对齐 */
+@media (max-width: 767px) {
+  .bar, #view-offline { padding-left: var(--s4); padding-right: var(--s4); }
+  .theatre { margin-left: var(--s4); margin-right: var(--s4); }
+  .readout { padding-left: var(--s4); padding-right: var(--s4); }
+  .videos li { grid-template-columns: 120px minmax(0, 1fr); }
+  .videos img { width: 120px; }
+}
+</style>
+</head>
+<body>
+<svg class="sprite" aria-hidden="true" focusable="false">
+  <symbol id="i-camera" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M3 8.5A1.5 1.5 0 0 1 4.5 7H8l1.6-2h4.8L16 7h3.5A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/><circle cx="12" cy="13" r="3.2"/></symbol>
+  <symbol id="i-screen" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="3" y="5" width="18" height="12" rx="1.2"/><path d="M9 20h6M12 17v3"/></symbol>
+  <symbol id="i-target" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="12" cy="12" r="7"/><path d="M12 3v4M12 17v4M3 12h4M17 12h4"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M8 5.5v13l11-6.5z"/></symbol>
+  <symbol id="i-expand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M12 4l9 16H3z"/><path d="M12 10v4.5M12 17.5v.5"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="6.5" y="6.5" width="11" height="11" rx="1"/></symbol>
+  <symbol id="i-upload" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M12 16V5M7.5 9.5L12 5l4.5 4.5M5 19h14"/></symbol>
+  <symbol id="i-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M8 10l4 4 4-4"/></symbol>
+</svg>
+
+<header class="bar">
+  <div class="brand"><h1>穿戴式眼动</h1><span class="sub">控制台</span></div>
+  <nav class="modes" aria-label="功能">
+    <button type="button" class="mode is-on" data-view="live" aria-pressed="true">现场实时预览</button>
+    <button type="button" class="mode" data-view="offline" aria-pressed="false">离线处理</button>
+  </nav>
+  <div class="conn" id="conn" role="status"><span class="dot"></span><span id="connText">正在连接</span></div>
+</header>
+
+<main>
+  <section class="view" id="view-live" aria-labelledby="liveTitle">
+    <h2 class="sr-only" id="liveTitle">现场实时预览</h2>
+    <div class="theatre" id="theatre">
+      <canvas id="stage" aria-label="场景相机画面，上面是注视气泡" role="img"></canvas>
+      <canvas id="slide" class="slide" hidden></canvas>
+      <div class="empty" id="stageEmpty">
+        <h2>还没有画面</h2>
+        <p>把眼镜上的两路相机接到电脑，然后完成四步：采集、检查屏幕、屏幕标定、实时预览。</p>
+        <button type="button" class="btn primary" id="emptyStart">检查相机</button>
+      </div>
+      <div class="wait" id="stageWait" hidden><span class="spinner" aria-hidden="true"></span><span id="stageWaitText">正在等待相机画面</span></div>
+      <div class="fault" id="stageFault" hidden>
+        <h2>收不到画面</h2>
+        <p id="stageFaultText"></p>
+        <button type="button" class="btn" id="stageRetry">重试</button>
+      </div>
+      <div class="stage-tools">
+        <button type="button" class="btn icon-btn on-stage" id="fullPreview" aria-label="全屏预览" title="全屏预览（F 键）">
+          <svg class="icon" aria-hidden="true"><use href="#i-expand"></use></svg></button>
+      </div>
+      <div class="eye" id="eyeBox" hidden><img id="eyeImage" alt=""><canvas id="eyeEllipse" width="320" height="240"></canvas></div>
+      <div class="hud" id="hud" hidden></div>
+      <div class="hint" id="theatreHint" hidden>按 <kbd>Esc</kbd> 退出全屏</div>
+    </div>
+    <dl class="readout" aria-label="实时读数">
+      <div class="item"><dt class="label">场景</dt><dd class="value num" id="rScene">—</dd><dd class="unit">帧/秒</dd></div>
+      <div class="item"><dt class="label">眼相机</dt><dd class="value num" id="rEye">—</dd><dd class="unit">帧/秒</dd></div>
+      <div class="item"><dt class="label">瞳孔检测</dt><dd class="value num" id="rDetected">—</dd><dd class="unit">帧/秒</dd></div>
+      <div class="item"><dt class="label">注视可用</dt><dd class="value num" id="rValid">—</dd></div>
+      <div class="item"><dt class="label">画面延迟</dt><dd class="value num" id="rLatency">—</dd><dd class="unit">毫秒</dd></div>
+      <div class="item"><dt class="label">注视状态</dt><dd class="value" id="rStatus">—</dd></div>
+    </dl>
+    <aside class="panel" aria-labelledby="panelTitle">
+      <h2 class="sr-only" id="panelTitle">操作步骤</h2>
+      <ol class="steps" id="steps">
+        <li class="step is-open" data-step="camera">
+          <button type="button" class="step-head" aria-expanded="true" aria-controls="bodyCamera"><span class="num">01</span><span class="title">相机与采集</span><span class="state" id="stCamera">未检查</span><svg class="icon chev" aria-hidden="true"><use href="#i-chevron"></use></svg></button>
+          <div class="step-body" id="bodyCamera">
+            <div class="row">
+              <div class="field"><label for="sceneCamera">场景相机</label><select id="sceneCamera"><option>检查后列出</option></select></div>
+              <div class="field"><label for="eyeCamera">眼相机</label><select id="eyeCamera"><option>检查后列出</option></select></div>
+            </div>
+            <div class="row">
+              <button type="button" class="btn" id="checkCameras">检查相机</button>
+              <button type="button" class="btn primary" id="startCapture" disabled>启动采集</button>
+              <button type="button" class="btn stop" id="stopCapture" hidden><svg class="icon" aria-hidden="true"><use href="#i-stop"></use></svg>停止采集</button>
+            </div>
+            <div class="note" id="cameraInfo">两路相机接到电脑后，点“检查相机”列出设备和采集格式。</div>
+          </div>
+        </li>
+        <li class="step" data-step="screen">
+          <button type="button" class="step-head" aria-expanded="false" aria-controls="bodyScreen"><span class="num">02</span><span class="title">检查屏幕</span><span class="state" id="stScreen">未检查</span><svg class="icon chev" aria-hidden="true"><use href="#i-chevron"></use></svg></button>
+          <div class="step-body" id="bodyScreen">
+            <div class="row"><button type="button" class="btn" id="checkScreen" disabled>全屏显示标定画面</button></div>
+            <p class="note" id="screenInfo">让佩戴者正对显示器坐好，显示器要完整出现在场景画面里。标定画面会占满整个屏幕，底部一行字显示识别情况，按 Esc 返回。</p>
+          </div>
+        </li>
+        <li class="step" data-step="calibration">
+          <button type="button" class="step-head" aria-expanded="false" aria-controls="bodyCalibration"><span class="num">03</span><span class="title">屏幕标定</span><span class="state" id="stCalibration">未标定</span><svg class="icon chev" aria-hidden="true"><use href="#i-chevron"></use></svg></button>
+          <div class="step-body" id="bodyCalibration">
+            <div class="row">
+              <button type="button" class="btn primary" id="startCalibration" disabled>开始标定 · 约 45 秒</button>
+              <button type="button" class="btn" id="loadMapping" disabled aria-expanded="false" aria-controls="savedRow">载入已有标定</button>
+            </div>
+            <div class="row" id="savedRow" hidden>
+              <div class="field grow"><label for="savedMappings">之前做过的屏幕标定</label><select id="savedMappings"></select></div>
+              <button type="button" class="btn" id="loadSaved">载入</button>
+            </div>
+            <p class="note" id="savedHint" hidden></p>
+            <p class="note" id="calHint">标定画面会占满整个屏幕，依次出现 13 个目标，每个停留 3 秒，请佩戴者只看每个目标的中心。中途按 Esc 会中止。</p>
+            <p class="note" id="calProgress" hidden></p>
+            <div id="calResult" hidden></div>
+          </div>
+        </li>
+        <li class="step" data-step="preview">
+          <button type="button" class="step-head" aria-expanded="false" aria-controls="bodyPreview"><span class="num">04</span><span class="title">实时预览</span><span class="state" id="stPreview">未开始</span><svg class="icon chev" aria-hidden="true"><use href="#i-chevron"></use></svg></button>
+          <div class="step-body" id="bodyPreview">
+            <div class="row">
+              <button type="button" class="btn primary" id="startPreview" disabled>全屏预览 <kbd>F</kbd></button>
+              <label class="switch"><input type="checkbox" id="record">同时录像</label>
+            </div>
+            <p class="note" id="previewHint">眼镜挪动过后要重新标定。标定只对显示器所在的距离有效。</p>
+            <div class="row">
+              <label class="switch"><input type="checkbox" id="eyeInset">眼相机小窗</label>
+              <label class="switch"><input type="checkbox" id="readouts">延迟读数</label>
+            </div>
+            <details>
+              <summary>气泡参数</summary>
+              <div class="row">
+                <div class="field"><label for="radius">半径</label><input type="range" id="radius" min="36" max="140" step="2" value="72"></div>
+                <div class="field"><label for="followSpeed">跟随速度</label><input type="range" id="followSpeed" min="4" max="30" step="1" value="12"></div>
+                <div class="field"><label for="trailMs">拖尾（毫秒）</label><input type="range" id="trailMs" min="0" max="500" step="10" value="200"></div>
+                <div class="field"><label for="glow">光晕</label><input type="range" id="glow" min="0" max="80" step="2" value="32"></div>
+              </div>
+            </details>
+          </div>
+        </li>
+      </ol>
+      <div class="step">
+        <details>
+          <summary>运行记录</summary>
+          <ol class="log" id="log"></ol>
+        </details>
+      </div>
+    </aside>
+  </section>
+
+  <section class="view" id="view-offline" hidden aria-labelledby="offlineTitle">
+    <div class="sheet">
+      <h2 id="offlineTitle">离线处理</h2>
+      <section aria-labelledby="offRecording">
+        <h3 id="offRecording"><span class="stepno">1</span>录像</h3>
+        <button type="button" class="drop" id="drop">
+          <svg class="icon" aria-hidden="true"><use href="#i-upload"></use></svg>
+          <span class="text"><b>把手机录的 zip 拖到这里，或点这里选择</b><span id="picked">录像会解压到 recordings 文件夹。已经在电脑上的录像，填下面的路径即可，原文件不会被改动</span></span>
+        </button>
+        <input type="file" id="zipInput" accept=".zip,application/zip" hidden>
+        <div class="row">
+          <div class="field grow"><label for="recordingPath">或填写录像文件夹的路径</label><input type="text" id="recordingPath" placeholder="例如 UVC-dual-1796533539296，或 D:\录像\xxx"></div>
+          <button type="button" class="btn" id="openPath">打开</button>
+        </div>
+        <div class="row">
+          <div class="field"><label for="calMode">标定方式</label>
+            <select id="calMode"><option value="auto">自动识别</option><option value="card">卡片标定</option><option value="slides">幻灯片标定</option></select></div>
+          <div class="field"><label for="cardDistance">卡片距离（厘米）</label><input type="number" id="cardDistance" placeholder="可选，例如 55"></div>
+          <button type="button" class="btn primary" id="analyze" disabled>分析录像</button>
+          <button type="button" class="btn quiet" id="cancelJob" hidden>取消</button>
+        </div>
+        <details id="advancedOptions">
+          <summary>高级选项</summary>
+          <div class="row">
+            <div class="field"><label for="breaks">卡片标定的阶段分界（秒，逗号分隔）</label><input type="text" id="breaks" placeholder="录制时没按卡片顺序走才填，例如 61"></div>
+            <div class="field grow"><label for="mappingPath">直接用已有的 mapping.json</label><input type="text" id="mappingPath" placeholder="填它的完整路径，旁边要有 correspondences.json"></div>
+          </div>
+          <p class="note">不填阶段分界时，程序按“卡片离开画面 1 秒以上”划分阶段；划分后第一阶段可用的停留段不够，就把全部停留段都用于拟合（这时没有独立检验点，看留一交叉验证）。填了分界，就从第一个场景帧算起，分界之后看到的卡片算独立检验。填了已有的标定文件就不再重新标定。</p>
+        </details>
+        <div class="ask" id="ask" role="status" hidden>
+          <p id="askMessage"></p>
+          <div class="row" id="askMode" hidden>
+            <button type="button" class="btn" id="answerCard">是卡片标定</button>
+            <button type="button" class="btn" id="answerSlides">是幻灯片标定</button>
+          </div>
+          <div class="row" id="askManifest" hidden>
+            <div class="field grow"><label for="manifestChoice">这份录像用的幻灯片清单</label><select id="manifestChoice"></select></div>
+            <button type="button" class="btn primary" id="answerManifest">继续</button>
+          </div>
+        </div>
+      </section>
+      <section aria-labelledby="offProgress">
+        <h3 id="offProgress"><span class="stepno">2</span>进度</h3>
+        <div class="stages" id="stages">
+          <div class="stage"><div class="stage-track"><i></i></div><div class="stage-name"><span>识别标定方式</span><b>—</b></div></div>
+          <div class="stage"><div class="stage-track"><i></i></div><div class="stage-name"><span>眼动检测</span><b>—</b></div></div>
+          <div class="stage"><div class="stage-track"><i></i></div><div class="stage-name"><span>标定</span><b>—</b></div></div>
+          <div class="stage"><div class="stage-track"><i></i></div><div class="stage-name"><span>生成视频</span><b>—</b></div></div>
+        </div>
+        <p class="note" id="jobDetail">选择录像后点“分析录像”。三个视频在最后一步生成，耗时和录像长度成正比。</p>
+      </section>
+      <section aria-labelledby="offRange">
+        <h3 id="offRange"><span class="stepno">3</span>任务段</h3>
+        <div class="row">
+          <div class="field"><label for="gazeStart">起点（秒）</label><input type="number" id="gazeStart" step="0.1" min="0" disabled></div>
+          <div class="field"><label for="gazeEnd">终点（秒，留空到结尾）</label><input type="number" id="gazeEnd" step="0.1" placeholder="到结尾" disabled></div>
+          <button type="button" class="btn primary" id="renderVideos" disabled>生成视频</button>
+        </div>
+        <p class="note">分析后会填入建议的起点：最后一个标定停留段结束后 0.5 秒。第三个视频取这一段。</p>
+      </section>
+    </div>
+    <div class="result">
+      <section aria-labelledby="offResult">
+        <h3 id="offResult"><span class="stepno">4</span>结果</h3>
+        <div id="resultEmpty"><p class="muted">分析完成后，这里显示标定准确度和三个视频。</p></div>
+        <div id="resultBody" hidden>
+          <p class="note" id="resultHead"></p>
+          <div class="figures">
+            <div class="figure"><span class="value" id="accInSample">—</span><span class="label">拟合点误差 中位数</span></div>
+            <div class="figure"><span class="value" id="accCross">—</span><span class="label">留一交叉验证 中位数</span></div>
+            <div class="figure"><span class="value" id="accHeld">—</span><span class="label">独立检验点误差 中位数</span></div>
+          </div>
+          <p class="note" id="accuracyNote"></p>
+          <ul class="videos" id="videos"></ul>
+          <p class="note" id="outputNote"></p>
+        </div>
+      </section>
+      <details>
+        <summary>处理记录</summary>
+        <ol class="log" id="offLog"></ol>
+      </details>
+    </div>
+  </section>
+</main>
+<dialog class="player" id="playerDialog" aria-labelledby="playerTitle">
+  <div class="player-bar"><span id="playerTitle"></span><button type="button" class="btn quiet" id="playerClose">关闭</button></div>
+  <video id="playerVideo" controls playsinline></video>
+</dialog>
+<div class="toast" id="toast" role="status" hidden></div>
+<script src="bubble.js"></script>
+<script src="targets.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

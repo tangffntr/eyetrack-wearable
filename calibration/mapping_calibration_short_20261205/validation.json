@@ -1,0 +1,14 @@
+{
+  "slides": 31,
+  "automatic_seconds": 94,
+  "roles": {
+    "prepare_not_fit": 1,
+    "fit": 9,
+    "validation_unseen": 4,
+    "validation_repeated_center": 1,
+    "demo_not_fit": 4,
+    "postcheck_repeated_center": 1
+  },
+  "coordinates_and_timing": "passed",
+  "original_preserved": true
+}

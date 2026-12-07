@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "eyetrack-offline"
+version = "0.1.0"
+description = "Offline pupil detection and experimental 3D eye-model diagnostics"
+requires-python = ">=3.10,<3.12"
+dependencies = [
+  "numpy==1.26.4",
+  "opencv-python==4.10.0.84",
+  "pupil-detectors==2.0.2",
+  "pye3d==0.3.2",
+  "matplotlib>=3.8,<3.11",
+  "imageio-ffmpeg==0.6.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8,<9"]
+
+[[tool.uv.index]]
+url = "https://mirrors.aliyun.com/pypi/simple/"
+default = true
+
+[project.scripts]
+eyetrack = "eyetrack.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -1,0 +1,77 @@
+{
+  "paper": "A5 landscape, 210 x 148.5 mm, duplex long-edge flip",
+  "field_size_mm": [
+    140,
+    94
+  ],
+  "target_coordinates_normalized_to_field": {
+    "fit": {
+      "1": [
+        0.15,
+        0.15
+      ],
+      "2": [
+        0.5,
+        0.15
+      ],
+      "3": [
+        0.85,
+        0.15
+      ],
+      "4": [
+        0.15,
+        0.5
+      ],
+      "5": [
+        0.5,
+        0.5
+      ],
+      "6": [
+        0.85,
+        0.5
+      ],
+      "7": [
+        0.15,
+        0.85
+      ],
+      "8": [
+        0.5,
+        0.85
+      ],
+      "9": [
+        0.85,
+        0.85
+      ]
+    },
+    "validation": {
+      "V1": [
+        0.325,
+        0.325
+      ],
+      "V2": [
+        0.675,
+        0.325
+      ],
+      "V3": [
+        0.675,
+        0.675
+      ],
+      "V4": [
+        0.325,
+        0.675
+      ],
+      "V5": [
+        0.5,
+        0.5
+      ]
+    }
+  },
+  "center_distance_fit_mm": {
+    "horizontal": 35,
+    "vertical": 47
+  },
+  "targets_fit_seconds": 4,
+  "targets_validation_seconds": 3,
+  "recommendation": "Clamp/prop card in fixed plane. If hand-held motion is unavoidable, track four corner fiducials in the scene and use frame-specific homography before pairing gaze. This demo does not yet implement that tracking.",
+  "warning": "This card supports 2D fixed-card-plane mapping. It does not give gaze to arbitrary scene depths and is not a self-tracking solution while the card moves."
+}

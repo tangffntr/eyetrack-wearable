@@ -1,0 +1,171 @@
+{
+  "canvas_inches": [
+    13.333333,
+    7.5
+  ],
+  "coordinate_definition": "full slide canvas normalized x right, y down; the console page draws the target there",
+  "duration_s": 44.9,
+  "order": "centre 2 s, then the 9 fitted targets of the 3x3 grid (15% / 50% / 85%), each 3 s, then 4 held-out targets inside them, each 3 s",
+  "timing_note": "the prepare slide 2 s; each target is shown duration_s and followed by gap_s without a target; the page reports every target as it appears",
+  "training_roles": [
+    "fit"
+  ],
+  "validation_excluded_from_fit": true,
+  "slides": [
+    {
+      "slide": 1,
+      "kind": "target",
+      "phase": "准备",
+      "target_id": "准备",
+      "x_norm": 0.5,
+      "y_norm": 0.5,
+      "duration_s": 2.0,
+      "gap_s": 0.0,
+      "role": "prepare_not_fit",
+      "notes": "中心圆环出现 2 秒，让佩戴者坐好并看向屏幕中心；不参与拟合。"
+    },
+    {
+      "slide": 2,
+      "kind": "target",
+      "phase": "标定",
+      "target_id": "C5",
+      "x_norm": 0.5,
+      "y_norm": 0.5,
+      "duration_s": 3.0,
+      "gap_s": 0.3,
+      "role": "fit"
+    },
+    {
+      "slide": 3,
+      "kind": "target",
+      "phase": "标定",
+      "target_id": "C1",
+      "x_norm": 0.15,
+      "y_norm": 0.15,
+      "duration_s": 3.0,
+      "gap_s": 0.3,
+      "role": "fit"
+    },
+    {
+      "slide": 4,
+      "kind": "target",
+      "phase": "标定",
+      "target_id": "C3",
+      "x_norm": 0.85,
+      "y_norm": 0.15,
+      "duration_s": 3.0,
+      "gap_s": 0.3,
+      "role": "fit"
+    },
+    {
+      "slide": 5,
+      "kind": "target",
+      "phase": "标定",
+      "target_id": "C7",
+      "x_norm": 0.15,
+      "y_norm": 0.85,
+      "duration_s": 3.0,
+      "gap_s": 0.3,
+      "role": "fit"
+    },
+    {
+      "slide": 6,
+      "kind": "target",
+      "phase": "标定",
+      "target_id": "C9",
+      "x_norm": 0.85,
+      "y_norm": 0.85,
+      "duration_s": 3.0,
+      "gap_s": 0.3,
+      "role": "fit"
+    },
+    {
+      "slide": 7,
+      "kind": "target",
+      "phase": "标定",
+      "target_id": "C2",
+      "x_norm": 0.5,
+      "y_norm": 0.15,
+      "duration_s": 3.0,
+      "gap_s": 0.3,
+      "role": "fit"
+    },
+    {
+      "slide": 8,
+      "kind": "target",
+      "phase": "标定",
+      "target_id": "C8",
+      "x_norm": 0.5,
+      "y_norm": 0.85,
+      "duration_s": 3.0,
+      "gap_s": 0.3,
+      "role": "fit"
+    },
+    {
+      "slide": 9,
+      "kind": "target",
+      "phase": "标定",
+      "target_id": "C4",
+      "x_norm": 0.15,
+      "y_norm": 0.5,
+      "duration_s": 3.0,
+      "gap_s": 0.3,
+      "role": "fit"
+    },
+    {
+      "slide": 10,
+      "kind": "target",
+      "phase": "标定",
+      "target_id": "C6",
+      "x_norm": 0.85,
+      "y_norm": 0.5,
+      "duration_s": 3.0,
+      "gap_s": 0.3,
+      "role": "fit"
+    },
+    {
+      "slide": 11,
+      "kind": "target",
+      "phase": "独立检验",
+      "target_id": "V1",
+      "x_norm": 0.325,
+      "y_norm": 0.325,
+      "duration_s": 3.0,
+      "gap_s": 0.3,
+      "role": "validation_unseen"
+    },
+    {
+      "slide": 12,
+      "kind": "target",
+      "phase": "独立检验",
+      "target_id": "V2",
+      "x_norm": 0.675,
+      "y_norm": 0.325,
+      "duration_s": 3.0,
+      "gap_s": 0.3,
+      "role": "validation_unseen"
+    },
+    {
+      "slide": 13,
+      "kind": "target",
+      "phase": "独立检验",
+      "target_id": "V3",
+      "x_norm": 0.675,
+      "y_norm": 0.675,
+      "duration_s": 3.0,
+      "gap_s": 0.3,
+      "role": "validation_unseen"
+    },
+    {
+      "slide": 14,
+      "kind": "target",
+      "phase": "独立检验",
+      "target_id": "V4",
+      "x_norm": 0.325,
+      "y_norm": 0.675,
+      "duration_s": 3.0,
+      "gap_s": 0.3,
+      "role": "validation_unseen"
+    }
+  ]
+}

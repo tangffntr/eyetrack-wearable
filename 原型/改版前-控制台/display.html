@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>显示页面 · 穿戴式眼动</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  body { font-family: "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", sans-serif; color: #e8e8e8; }
+  canvas.layer { position: fixed; left: 0; top: 0; width: 100%; height: 100%; display: block; }
+  #slide { display: none; }
+  body[data-mode="check"] #slide, body[data-mode="calibrate"] #slide { display: block; }
+  #idle { position: fixed; left: 0; top: 0; right: 0; bottom: 0; display: none; flex-direction: column;
+          align-items: center; justify-content: center; gap: 22px; text-align: center; }
+  body[data-mode="idle"] #idle { display: flex; }
+  #idle p { margin: 0; color: #9a9a9a; font-size: 22px; letter-spacing: .06em; }
+  #idle p.small { font-size: 16px; color: #6f6f6f; }
+  #idle button { font: inherit; font-size: 18px; color: #e8e8e8; background: #1f2933; border: 1px solid #3a4652;
+                 border-radius: 8px; padding: 12px 28px; cursor: pointer; }
+  #idle button:hover { background: #2b3844; }
+  #hud { position: fixed; right: 16px; bottom: 12px; display: none; padding: 4px 10px; border-radius: 6px;
+         background: rgba(0, 0, 0, .55); color: #cfcfcf; font-size: 16px; font-variant-numeric: tabular-nums; }
+  body.show-hud[data-mode="overlay"] #hud { display: block; }
+  #eyeInset { position: fixed; left: 24px; bottom: 24px; display: none; width: 320px; height: 240px;
+              border-radius: 10px; overflow: hidden; box-shadow: 0 0 0 2px rgba(255, 255, 255, .25); }
+  body.show-eye[data-mode="overlay"] #eyeInset { display: block; }
+  #eyeInset img, #eyeInset canvas { position: absolute; left: 0; top: 0; width: 320px; height: 240px; }
+  #error { position: fixed; left: 24px; top: 24px; color: #ff7a6b; font-size: 20px; }
+</style>
+</head>
+<body data-mode="idle">
+  <canvas id="stage" class="layer"></canvas>
+  <canvas id="slide" class="layer"></canvas>
+  <div id="idle">
+    <p>显示窗口已就绪 · 请在控制台里操作</p>
+    <button id="fullscreen">全屏（F 键）</button>
+    <p class="small">把这个窗口放到外接显示器上，再按 F11 或上面的按钮全屏</p>
+  </div>
+  <div id="hud"></div>
+  <div id="eyeInset"><img id="eyeImage" alt=""><canvas id="eyeEllipse" width="320" height="240"></canvas></div>
+  <div id="error"></div>
+  <script src="bubble.js"></script>
+  <script src="targets.js"></script>
+  <script src="display.js"></script>
+</body>
+</html>

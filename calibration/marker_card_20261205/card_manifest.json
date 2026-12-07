@@ -1,0 +1,52 @@
+{
+  "paper": "A4 portrait; page 1 holds an A6 card (105 x 148 mm) to cut out, page 2 the instructions",
+  "card_size_mm": [
+    105,
+    148
+  ],
+  "marker": {
+    "dictionary": "DICT_5X5_50",
+    "id": 35,
+    "black_border_side_mm": 72.0,
+    "fixation_target": "centre of the black module in the middle of the code"
+  },
+  "print_scale_matters": false,
+  "phone_image": {
+    "pixels": [
+      1560,
+      1560
+    ],
+    "marker_side_px": 840,
+    "detected_centre_px": [
+      779.5000000000001,
+      779.5000000000001
+    ]
+  },
+  "pdf_check": {
+    "centre_error_px_at_200dpi": 0.7555150341587765,
+    "marker_side_px_at_200dpi": 566.807373046875,
+    "pages": 2
+  },
+  "protocol": {
+    "fit_positions": 9,
+    "validation_positions": 4,
+    "hold_s": 1.2,
+    "move_s": 0.4,
+    "card_away_s": 1.5,
+    "distance_cm": [
+      50,
+      60
+    ],
+    "timing_s": {
+      "phase_1_s": 14.0,
+      "phase_2_s": 6.0,
+      "card_away_s": 1.5,
+      "before_task_s": 23.0
+    },
+    "time_budget_s": 30,
+    "order": "centre, then the outer ring clockwise from top-left (fitted); inner ring of four (validation only)",
+    "head": "facing forward, small movements allowed"
+  },
+  "processing": "python -m eyetrack.marker_calibration detect / fit, then eyetrack.apply_calibration for the task segment",
+  "scope": "2D eye-to-scene mapping at the distance the card was held; not 3D gaze, and gaze beyond the covered area is extrapolation"
+}

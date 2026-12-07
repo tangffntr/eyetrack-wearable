@@ -1,0 +1,3 @@
+opencv-python>=4.8
+numpy
+pygrabber==0.2

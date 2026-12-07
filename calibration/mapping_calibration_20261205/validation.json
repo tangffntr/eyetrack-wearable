@@ -1,0 +1,14 @@
+{
+  "slides": 54,
+  "automatic_seconds": 202,
+  "target_roles": {
+    "prepare_not_fit": 1,
+    "fit": 18,
+    "validation_unseen": 4,
+    "validation_repeated_center": 1,
+    "demo_not_fit": 8,
+    "postcheck_not_fit": 5
+  },
+  "geometry_timing_notes_checks": "passed",
+  "text_width_warnings": []
+}

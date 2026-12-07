@@ -1,0 +1,20 @@
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/
+outputs/
+dist/
+
+# 原始录像及其压缩包：每份几百 MB，超过 GitHub 单文件 100 MB 的上限，而且是佩戴者的眼部和房间画面
+recordings/
+/UVC-dual-*/
+/UVC-dual-*.zip
+*.mjpeg
+
+# ZCode 的会话计划文件
+.zcode/
+
+# 根目录下散落的成品视频，和下载来的第三方论文
+/*.mp4
+/s13428-026-03157-z.pdf
