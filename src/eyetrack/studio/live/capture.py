@@ -96,7 +96,6 @@ class Capture:
         errors = [s.error for s in (scene, eye) if s is not None and s.error]
         return {'running': self.running,
                 'scene_fps': round(scene.rate(), 1) if scene is not None else 0., 'eye_fps': round(eye.rate(), 1) if eye is not None else 0.,
-                'eye_detected_fps': round(self.tracker.rate(), 1) if self.tracker else 0.,
                 'scene_size': scene_tap.size if scene_tap else None, 'eye_size': eye_tap.size if eye_tap else None,
                 'source': self.source, 'seconds': round(time.time() - self.started, 1) if self.started else 0.,
                 'error': '；'.join(errors) or None}

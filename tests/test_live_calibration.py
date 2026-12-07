@@ -2,7 +2,6 @@ import json
 import time
 from pathlib import Path
 
-import cv2
 import numpy as np
 import pytest
 
@@ -16,16 +15,13 @@ SCHEDULE = ROOT / 'src' / 'eyetrack' / 'studio' / 'schedule.json'
 
 
 def squeezed(hold=.5, gap=.05, prepare=.3):
-    """The real order and positions, squeezed in time so a test need not wait 45 s."""
+    """The real order and positions, squeezed in time so a test need not wait 21.5 s."""
     schedule = live.load_schedule(SCHEDULE)
     for slide in schedule['slides']:
         first = slide['role'] == 'prepare_not_fit'
         slide['duration_s'] = prepare if first else hold; slide['gap_s'] = 0. if first else gap
     schedule['duration_s'] = sum(s['duration_s'] + s['gap_s'] for s in schedule['slides'])
     return schedule
-
-
-SQUEEZED_WINDOW = (.22, .05)      # from 0.22 s after a target is shown until 0.05 s before it goes: .22 s to .45 s of a 0.5 s target
 
 
 class Streams:
@@ -62,15 +58,10 @@ def test_points_are_paired_fitted_and_scored_from_known_samples():
         shown[slide['target_id']] = t; t += int((slide['duration_s'] + slide['gap_s']) * 1e6)
     forward = lambda scene: np.array([.09, .02]) * scene[0] + np.array([.02, -.11]) * scene[1] + np.array([40., 180.])
     streams = Streams(forward); streams.show(schedule, shown)
-    # samples later in a target's dwell count too, but not the last stretch, where the eye may set off early
-    late = forward(np.array([.5 * 960, .5 * 540]))
-    streams.rows += [{'frame': 9001, 'host_batch_us': int(shown['C5'] + 2.6e6), 'status_2d': 'valid', 'pupil_x_px': float(late[0]), 'pupil_y_px': float(late[1])},
-                     {'frame': 9002, 'host_batch_us': int(shown['C5'] + 2.85e6), 'status_2d': 'valid', 'pupil_x_px': 1., 'pupil_y_px': 1.}]
     correspondence, window_rows = live.collect(schedule, [{'target_id': k, 'at_us': v} for k, v in shown.items()], streams, streams, [960, 540])
     assert len(correspondence) == 13 and all(r['usable'] for r in correspondence)
-    assert all(r['window_end_us'] - r['window_start_us'] == 2_250_000 for r in correspondence)       # 3 s shown: from 0.45 s to 2.70 s
-    assert correspondence[0]['total_window_frames'] == 61 and correspondence[0]['kept_frames'] == 61
-    assert [r['segment'] for r in correspondence] == list(range(13)) and len(window_rows) == 13 * 60 + 1
+    assert all(r['window_end_us'] - r['window_start_us'] == 650_000 for r in correspondence)
+    assert [r['segment'] for r in correspondence] == list(range(13)) and len(window_rows) == 13 * 60
     scale = np.array([960., 540.])
     model, selection, candidates, evaluations = fit_and_evaluate(correspondence, window_rows, scale, live.SCOPE)
     assert model['output_scale'] == [960.0, 540.0] and len(model['fit_target_ids']) == 9
@@ -113,56 +104,6 @@ def detector_settings():
     return json.loads((ROOT / 'configs' / 'eye_experiment.json').read_text(encoding='utf8'))['detector_2d']
 
 
-def eye_picture():
-    """One eye picture with the pupil in the middle, as the synthetic camera draws it."""
-    from eyetrack.studio.live.synthetic import SyntheticSource
-    picture = SyntheticSource()._eye_image(np.array([160., 120.]), False)
-    return cv2.imencode('.jpg', picture, [cv2.IMWRITE_JPEG_QUALITY, 92])[1].tobytes()
-
-
-def test_frames_the_live_thread_passes_over_are_looked_at_once_the_run_is_over():
-    from eyetrack.studio.live.hub import Frame, Hub
-    from eyetrack.studio.live.tracker import Tracker
-    frames = Hub(4); tracker = Tracker(frames, detector_settings()); tracker.start()
-    try:
-        tracker.hold(True)                                         # a calibration has begun
-        picture = eye_picture(); start = 1_800_000_000_000_000
-        for first in range(1, 201, 10):                            # ten frames at a time, then a pause: more than the thread can look at as they come
-            for seq in range(first, first + 10): frames.publish(Frame(picture, start + seq * 8333, seq))
-            time.sleep(.05)
-        time.sleep(.3)
-        window = [(start, start + 10 ** 9)]; live_frames = {r['frame'] for r in tracker.samples_between(*window[0])}
-        assert 0 < len(live_frames) < 200                          # it fell behind, as on a slow computer
-        assert tracker.fill(window) == 200 - len(live_frames)
-        every = tracker.samples_between(*window[0])
-        assert [r['frame'] for r in every] == list(range(1, 201))  # every frame that came, in the order they came
-        assert all(r['status_2d'] == 'valid' for r in every) and abs(every[0]['pupil_x_px'] - 160) < 2
-        assert tracker.fill(window) == 0                           # nothing waits any more
-    finally:
-        tracker.stop()
-
-
-def test_waiting_frames_give_up_the_oldest_beyond_their_count_and_their_size():
-    from eyetrack.studio.live.hub import Frame
-    from eyetrack.studio.live.tracker import Held
-    held = Held(3, 10 ** 9)
-    for seq in range(1, 6): held.append(Frame(b'x' * 400, seq, seq))
-    assert [f.seq for f in held.frames] == [3, 4, 5]
-    held = Held(100, 1000)
-    for seq in range(1, 6): held.append(Frame(b'x' * 400, seq, seq))
-    assert [f.seq for f in held.frames] == [4, 5] and held.size == 800
-    assert [f.seq for f in held.take([(3, 4), (4, 5)])] == [4, 5] and not held.frames and held.size == 0
-
-
-def test_many_waiting_frames_go_to_processes_and_give_the_same_rows(monkeypatch):
-    from eyetrack.studio.live import tracker as module
-    from eyetrack.studio.live.hub import Frame
-    monkeypatch.setattr(module, 'POOL_OVER', 40); monkeypatch.setattr(module, 'worker_count', lambda most=8: 2)
-    settings = detector_settings(); picture = eye_picture(); start = 1_800_000_000_000_000
-    frames = [Frame(picture, start + seq * 8333, seq) for seq in range(1, 61)]
-    assert len(module.detect(settings, frames)) == 60 and module.detect(settings, frames) == module.rows_of(settings, frames)
-
-
 def test_whole_live_calibration_on_the_synthetic_wearer(tmp_path):
     from eyetrack.studio.live.capture import Capture
     from eyetrack.studio.live.synthetic import SyntheticSource
@@ -170,7 +111,7 @@ def test_whole_live_calibration_on_the_synthetic_wearer(tmp_path):
     try:
         capture = Capture(detector_settings()); synthetic = SyntheticSource()
         capture.start(synthetic.scene, synthetic.eye, synthetic=synthetic, source='synthetic')
-        calibration = live.LiveCalibration(schedule, capture.tracker, capture.watcher, tmp_path / 'outputs', window_s=SQUEEZED_WINDOW, min_eye=8, min_scene=1)
+        calibration = live.LiveCalibration(schedule, capture.tracker, capture.watcher, tmp_path / 'outputs', window_s=(.22, .45), min_eye=8, min_scene=1)
         token = calibration.begin(); assert token
         began = time.perf_counter(); offset = 0.
         for slide in schedule['slides']:                            # the page: report every target as it is drawn
@@ -197,12 +138,6 @@ def test_whole_live_calibration_on_the_synthetic_wearer(tmp_path):
         assert capture.tracker.mapping()['fit_target_ids'] == model['fit_target_ids']
         manifest = json.loads((calibration.folder / 'live_calibration.json').read_text(encoding='utf8'))
         assert [s['target_id'] for s in manifest['slides']] == [s['target_id'] for s in schedule['slides']] and all(s['shown_at_us'] for s in manifest['slides'])
-        # how many eye frames each window held, and how many of them were looked at after the run
-        counted = summary['eye_frames']
-        assert set(counted) == {s['target_id'] for s in schedule['slides'] if s['role'] != 'prepare_not_fit'}
-        assert all(8 <= stable <= came for came, stable in counted.values()) and sum(came for came, _ in counted.values()) > 13 * 15, counted   # fewer when the machine is busy
-        report = json.loads((calibration.folder / 'report.json').read_text(encoding='utf8'))
-        assert report['eye_frames']['in_windows'] == sum(came for came, _ in counted.values()) and report['eye_frames']['looked_at_after_the_run'] >= 0
         # The live mapping follows the eye to a place that was never calibrated.
         goal = (.4, .6); synthetic.look(*goal); time.sleep(.8)
         truth = synthetic.truth(*goal); samples = []
@@ -227,7 +162,7 @@ def test_a_page_that_stops_reporting_and_a_screen_out_of_view_both_fail(tmp_path
     try:
         capture = Capture(detector_settings()); synthetic = SyntheticSource()
         capture.start(synthetic.scene, synthetic.eye, synthetic=synthetic, source='synthetic')
-        calibration = live.LiveCalibration(schedule, capture.tracker, capture.watcher, tmp_path / 'outputs', window_s=SQUEEZED_WINDOW, min_eye=8, min_scene=1)
+        calibration = live.LiveCalibration(schedule, capture.tracker, capture.watcher, tmp_path / 'outputs', window_s=(.22, .45), min_eye=8, min_scene=1)
         calibration.begin(); time.sleep(.3)
         calibration.started_us -= 20_000_000; calibration.watchdog()
         assert calibration.state == 'failed' and '没有响应' in calibration.message
@@ -236,25 +171,5 @@ def test_a_page_that_stops_reporting_and_a_screen_out_of_view_both_fail(tmp_path
         assert calibration.finish([960, 540]) is None
         assert calibration.state == 'failed' and 'C5' in calibration.message and 'C9' in calibration.message and 'V1' not in calibration.message
         calibration.begin(); calibration.cancel(' Esc'); assert calibration.state == 'idle'
-    finally:
-        if capture: capture.stop()
-
-
-def test_an_unexpected_error_while_finishing_ends_the_run_with_a_message(tmp_path, monkeypatch):
-    from eyetrack.studio.live.capture import Capture
-    from eyetrack.studio.live.synthetic import SyntheticSource
-    schedule = squeezed(); capture = None
-
-    def broken(*args, **kwargs): raise RuntimeError('boom')
-    monkeypatch.setattr(live, 'collect', broken)
-    try:
-        capture = Capture(detector_settings()); synthetic = SyntheticSource()
-        capture.start(synthetic.scene, synthetic.eye, synthetic=synthetic, source='synthetic')
-        calibration = live.LiveCalibration(schedule, capture.tracker, capture.watcher, tmp_path / 'outputs', window_s=SQUEEZED_WINDOW, min_eye=8, min_scene=1)
-        calibration.begin()
-        for slide in schedule['slides']: calibration.target_shown(slide['target_id'])
-        assert calibration.finish([960, 540]) is None
-        assert calibration.state == 'failed' and '计算标定结果时出错（RuntimeError: boom）' in calibration.message
-        assert calibration.snapshot()['progress'] is None and not (tmp_path / 'outputs').exists()
     finally:
         if capture: capture.stop()

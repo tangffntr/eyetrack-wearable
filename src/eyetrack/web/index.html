@@ -283,7 +283,6 @@ body.theatre-open .toast { z-index: 200; }
     <dl class="readout" aria-label="实时读数">
       <div class="item"><dt class="label">场景</dt><dd class="value num" id="rScene">—</dd><dd class="unit">帧/秒</dd></div>
       <div class="item"><dt class="label">眼相机</dt><dd class="value num" id="rEye">—</dd><dd class="unit">帧/秒</dd></div>
-      <div class="item"><dt class="label">瞳孔检测</dt><dd class="value num" id="rDetected">—</dd><dd class="unit">帧/秒</dd></div>
       <div class="item"><dt class="label">注视可用</dt><dd class="value num" id="rValid">—</dd></div>
       <div class="item"><dt class="label">画面延迟</dt><dd class="value num" id="rLatency">—</dd><dd class="unit">毫秒</dd></div>
       <div class="item"><dt class="label">注视状态</dt><dd class="value" id="rStatus">—</dd></div>
@@ -317,7 +316,7 @@ body.theatre-open .toast { z-index: 200; }
           <button type="button" class="step-head" aria-expanded="false" aria-controls="bodyCalibration"><span class="num">03</span><span class="title">屏幕标定</span><span class="state" id="stCalibration">未标定</span><svg class="icon chev" aria-hidden="true"><use href="#i-chevron"></use></svg></button>
           <div class="step-body" id="bodyCalibration">
             <div class="row">
-              <button type="button" class="btn primary" id="startCalibration" disabled>开始标定 · 约 45 秒</button>
+              <button type="button" class="btn primary" id="startCalibration" disabled>开始标定 · 约 22 秒</button>
               <button type="button" class="btn" id="loadMapping" disabled aria-expanded="false" aria-controls="savedRow">载入已有标定</button>
             </div>
             <div class="row" id="savedRow" hidden>
@@ -325,7 +324,7 @@ body.theatre-open .toast { z-index: 200; }
               <button type="button" class="btn" id="loadSaved">载入</button>
             </div>
             <p class="note" id="savedHint" hidden></p>
-            <p class="note" id="calHint">标定画面会占满整个屏幕，依次出现 13 个目标，每个停留 3 秒，请佩戴者只看每个目标的中心。中途按 Esc 会中止。</p>
+            <p class="note" id="calHint">标定画面会占满整个屏幕，依次出现 13 个目标，请佩戴者只看每个目标的中心。中途按 Esc 会中止。</p>
             <p class="note" id="calProgress" hidden></p>
             <div id="calResult" hidden></div>
           </div>

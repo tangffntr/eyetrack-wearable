@@ -1,7 +1,7 @@
 /* 注视气泡：用显卡（WebGL）绘制。
    算法逐项移植自 src/eyetrack/presentation.py 的 GazeBubble、bubble_opacity 和 draw_bubble，
    观感与离线生成的 03 号预览视频一致。气泡的尺寸参数以 1280x720 的画面为单位：
-   场景坐标按场景画面的实际尺寸（相机的 1920x1080 像素除以 1.5）换算到这个单位后再使用。 */
+   场景坐标（1920x1080 像素）除以 1.5 换算到这个单位后再使用。 */
 (function (global) {
   'use strict';
   var BUBBLE = { radius: 72, follow_speed: 12, trail_ms: 200, glow: 32, wobble: 6 };
@@ -66,19 +66,17 @@
     return 0;
   }
 
-/* 把一串注视样本交给气泡，并在每一帧里推进气泡。scene 是场景画面的尺寸（像素）：注视坐标以它为单位，
-   相机是 1920x1080，合成画面是 960x540。 */
-function Tracker(settings, scene) {
-  this.settings = settings; this.scene = scene || [SCENE_W, SCENE_H]; this.bubble = null; this.lastValid = -1e9;
-  this.total = 0; this.valid = 0; this.counts = {}; this.lastStatus = '无样本'; this.lastSample = null;
-}
-Tracker.prototype.push = function (samples, nowMs) {
-  var kx = REF_W / this.scene[0], ky = REF_H / this.scene[1];
-  for (var i = 0; i < samples.length; i++) {
-    var s = samples[i]; this.total++; this.lastStatus = s.s; this.lastSample = s;
-    this.counts[s.s] = (this.counts[s.s] || 0) + 1;
-    if (DRAWN[s.s] && isFinite(s.x) && isFinite(s.y)) {
-      var xy = [s.x * kx, s.y * ky];
+  /* 把一串注视样本交给气泡，并在每一帧里推进气泡。 */
+  function Tracker(settings) {
+    this.settings = settings; this.bubble = null; this.lastValid = -1e9;
+    this.total = 0; this.valid = 0; this.counts = {}; this.lastStatus = '无样本'; this.lastSample = null;
+  }
+  Tracker.prototype.push = function (samples, nowMs) {
+    for (var i = 0; i < samples.length; i++) {
+      var s = samples[i]; this.total++; this.lastStatus = s.s; this.lastSample = s;
+      this.counts[s.s] = (this.counts[s.s] || 0) + 1;
+      if (DRAWN[s.s] && isFinite(s.x) && isFinite(s.y)) {
+        var xy = [s.x * REF_W / SCENE_W, s.y * REF_H / SCENE_H];
         if (!this.bubble || !this.bubble.alive) { this.bubble = new GazeBubble(this.settings); this.bubble.start(xy); }
         else this.bubble.chase(xy);
         this.lastValid = nowMs; this.valid++;
@@ -119,9 +117,7 @@ Tracker.prototype.push = function (samples, nowMs) {
     'uniform float uClock;',
     'uniform float uOpacity;',
     'void main() {',
-    // vPos counts from the bottom of the canvas; the picture and the scene pixels count from the top: turn it here,
-    // so the picture stands upright and the bubble lands where the gaze point is in the scene.
-    '  vec2 uv = vec2(vPos.x - uRect.x, uRect.y + uRect.w - vPos.y) / uRect.zw;',
+    '  vec2 uv = (vPos - uRect.xy) / uRect.zw;',
     '  vec3 colour = vec3(0.0);',
     '  if (uHasFrame > 0.5 && uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0) {',
     '    colour = texture2D(uScene, uv).rgb;',

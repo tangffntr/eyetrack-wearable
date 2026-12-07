@@ -7,7 +7,6 @@
                     implausible_axes: '瞳孔大小异常', invalid_ellipse: '没有检出瞳孔', nonfinite_detection: '检测结果无效',
                     center_out_of_frame: '瞳孔出画', valid: '已检出瞳孔，未标定', no_pupil: '没有检出瞳孔' };
   var SUGGEST_PX = 40;   // 独立检验误差中位数超过这个值时建议重新标定；经验值，没有验证过
-  var MIN_STABLE = 30;   // 每个目标至少要有这么多稳定的瞳孔样本（服务端 calibration.py 的 MIN_EYE）
 
   function $(id) { return document.getElementById(id); }
   function all(selector) { return Array.prototype.slice.call(document.querySelectorAll(selector)); }
@@ -93,7 +92,7 @@
   function syncStreams() {
     var want = !!(status && status.capture.running) && !$('view-live').hidden && !document.hidden;
     if (want && !live.tracker && renderer) {
-      live.tracker = new GP.Tracker(settings, status.capture.scene_size || [1920, 1080]); live.failures = 0; live.startedAt = performance.now();
+      live.tracker = new GP.Tracker(settings); live.failures = 0; live.startedAt = performance.now();
       startVideo(); startGaze();
       if (settings.eye_inset) $('eyeImage').setAttribute('src', '/stream/eye');
     } else if (!want && live.tracker) {
@@ -101,7 +100,7 @@
       if (live.gaze) { live.gaze.close(); live.gaze = null; }
       $('eyeImage').removeAttribute('src');
       live.tracker = null; renderer.setFrame(null); live.frameTime = 0;
-      ['rScene', 'rValid', 'rLatency', 'rStatus', 'rDetected'].forEach(function (id) { set(id, null); });
+      ['rScene', 'rValid', 'rLatency', 'rStatus'].forEach(function (id) { set(id, null); });
     }
     renderTheatreChrome();
   }
@@ -280,19 +279,14 @@
     return '<div class="figure"><span class="value">' + (value == null ? '—' : Number(value).toFixed(1)) + '</span><span class="label">' + label + '</span></div>';
   }
   function renderResult(r) {
-    var purpose = { fit: '拟合', validation_unseen: '独立检验' }, loo = r.cross_validated_by_target || {}, frames = r.eye_frames || {};
+    var purpose = { fit: '拟合', validation_unseen: '独立检验' }, loo = r.cross_validated_by_target || {};
     var px = function (v) { return v == null ? '—' : Number(v).toFixed(1); };
-    var average = function (index) { return Math.round(counted.reduce(function (sum, c) { return sum + c[index]; }, 0) / counted.length); };
-    var counted = r.rows.map(function (row) { return frames[row.target_id]; }).filter(Boolean);     // 旧的标定结果没有记样本数
     var rows = r.rows.map(function (row) {
       var cross = row.used_for_fit && loo[row.target_id] != null ? px(loo[row.target_id]) : '—';
       var note = row.role === 'fit' && !row.used_for_fit ? '（不稳定，未参与拟合）' : '';
-      var count = frames[row.target_id];
       return '<tr><td>' + escapeHtml(row.target_id) + '</td><td>' + purpose[row.role] + note + '</td><td class="num">' + cross +
-             '</td><td class="num">' + px(row.center_error_px) + '</td><td class="num">' + (count ? count[1] + ' / ' + count[0] : '—') + '</td></tr>';
+             '</td><td class="num">' + px(row.center_error_px) + '</td></tr>';
     }).join('');
-    var sampling = counted.length ? '每个目标的取样窗口里眼相机平均送来 ' + average(0) + ' 帧，其中 ' + average(1) + ' 帧给出稳定的瞳孔样本' +
-      '（至少 ' + MIN_STABLE + ' 个才可用）。窗口内每一帧都会用到，实时检测没跟上的帧在标定结束后补检。' : '';
     var held = r.held_out.median_px, good = held != null && held <= SUGGEST_PX;
     var advice = r.suggestion || (held == null ? '这次没有独立检验点，无法给出建议。'
       : good ? '可以开始实时预览。'
@@ -303,11 +297,10 @@
       figure(held, '独立检验点误差') + '</div>' +
       '<p class="note">三个数字都是误差的中位数，单位是场景画面的像素。最大值：拟合点 ' + px(r.in_sample.max_px) + '，留一 ' + px(r.cross_validated.max_px) +
       '，独立检验 ' + px(r.held_out.max_px) + '。标定覆盖画面的 ' + percent(r.coverage[0]) + ' × ' + percent(r.coverage[1]) + '（宽 × 高）。</p>' +
-      (sampling ? '<p class="note">' + sampling + '</p>' : '') +
       '<p class="verdict ' + (good ? 'is-ok' : 'is-warn') + '"><svg class="icon" aria-hidden="true"><use href="#i-' + (good ? 'check' : 'alert') +
       '"></use></svg><span>' + advice + '</span></p>' +
       '<details><summary>每个目标的偏差</summary><table><thead><tr><th scope="col">目标</th><th scope="col">用途</th><th scope="col" class="num">留一交叉验证</th>' +
-      '<th scope="col" class="num">中心偏差</th><th scope="col" class="num">稳定样本 / 窗口帧数</th></tr></thead><tbody>' + rows + '</tbody></table>' +
+      '<th scope="col" class="num">中心偏差</th></tr></thead><tbody>' + rows + '</tbody></table>' +
       '<p class="note">' + escapeHtml(r.source) + '。数字只对显示器所在的距离有效。</p></details>';
   }
 
@@ -320,8 +313,6 @@
     set('connText', !running ? '服务已连接' : source === 'synthetic' ? '合成画面 · 采集中' : source === 'replay' ? '录像回放 · 采集中' : '采集中');
     if (theatre.mode && theatre.mode !== 'calibrate' && !running) leaveTheatre();       // 采集停了（比如相机断了），全屏画面随之退出
     set('rEye', running ? Number(s.capture.eye_fps).toFixed(1) : null);
-    set('rDetected', running && s.capture.eye_detected_fps ? Number(s.capture.eye_detected_fps).toFixed(1) : null);
-    if (live.tracker && s.capture.scene_size) live.tracker.scene = s.capture.scene_size;   // gaze comes in pixels of the scene picture as it is
     var needCameras = !s.source_mode || s.source_mode === 'camera';        // 合成画面和录像回放不需要相机
     show('startCapture', !running); show('stopCapture', running);
     $('startCapture').disabled = needCameras && !camerasChecked;
@@ -347,7 +338,7 @@
       if (p) set('calProgress', '正在显示第 ' + Math.min(p.shown + 1, p.total) + ' / ' + p.total + ' 个目标 · 已用 ' + p.elapsed_s + ' / ' + p.total_s + ' 秒');
     } else if (cal.state === 'finishing') {
       setState('stCalibration', '正在计算结果', '');
-      set('calProgress', '目标都已显示完，正在补检实时检测没跟上的瞳孔样本，再把它们和目标位置配对、拟合映射并计算准确度，约需几秒。');
+      set('calProgress', '目标都已显示完，正在把停留段和瞳孔位置配对、拟合映射并计算准确度，约需几秒。');
     } else if (cal.state === 'done') setState('stCalibration', '已标定', 'ok');
     else if (cal.state === 'failed') setState('stCalibration', '中止', 'bad');
     else setState('stCalibration', '未标定', '');
