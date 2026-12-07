@@ -19,13 +19,14 @@ KEYS = ('capture', 'source_mode', 'screen', 'calibration', 'record', 'recording'
 
 
 def squeezed(monkeypatch, hold=.5, gap=.05, prepare=.3):
-    """The real schedule squeezed in time, with a window and minimums to match, so a calibration takes 7 s and not 21.5."""
+    """The real schedule squeezed in time, with a window and minimums to match, so a calibration takes 7 s and not 47."""
     schedule = live.load_schedule(ROOT / 'src' / 'eyetrack' / 'studio' / 'schedule.json')
     for slide in schedule['slides']:
         first = slide['role'] == 'prepare_not_fit'
         slide['duration_s'] = prepare if first else hold; slide['gap_s'] = 0. if first else gap
     schedule['duration_s'] = sum(s['duration_s'] + s['gap_s'] for s in schedule['slides'])
-    monkeypatch.setattr(live.LiveCalibration, '__init__', lambda self, s, t, w, o, r=None, **kw: original_init(self, s, t, w, o, r, (.22, .45), 8, 1))
+    window = (.22, .45)              # from 0.22 s to 0.45 s of a 0.5 s target
+    monkeypatch.setattr(live.LiveCalibration, '__init__', lambda self, s, t, w, o, r=None, **kw: original_init(self, s, t, w, o, r, window, 8, 1))
     return schedule
 
 
@@ -95,6 +96,28 @@ def test_the_page_and_its_scripts_are_served(console):
     status = console.status()
     assert all(key in status for key in KEYS) and status['source_mode'] == 'synthetic' and not status['capture']['running']
     assert console.get('/api/live/calibrations') == []
+    # what the page says about the calibration is what the schedule does
+    web = ROOT / 'src' / 'eyetrack' / 'web'
+    schedule = live.load_schedule(ROOT / 'src' / 'eyetrack' / 'studio' / 'schedule.json')
+    html = (web / 'index.html').read_text(encoding='utf8'); script = (web / 'app.js').read_text(encoding='utf8')
+    assert f'开始标定（约 {round(schedule["duration_s"])} 秒）' in html and '依次出现 13 个目标' in html
+    assert {s['duration_s'] for s in schedule['slides'] if s['role'] != 'prepare_not_fit'} == {3.} and '每个停留 3 秒' in html
+    assert f'var MIN_STABLE = {live.MIN_EYE};' in script and 'id="rDetected"' in html
+    bubble = (web / 'bubble.js').read_text(encoding='utf8')
+    assert 'uCanvas.y - gl_FragCoord.y' in bubble                                  # the picture is drawn from its top row down
+    assert 'GP.Tracker(settings, status.capture.scene_size' in script and 'REF_W / this.scene[0]' in bubble   # the bubble takes the picture's own size
+
+
+def test_a_camera_far_slower_than_its_format_is_said_once_in_the_log(console):
+    assert console.post('/api/live/start', {})['ok']
+    status = console.until(lambda s: s['capture']['eye_fps'] > 50)
+    assert 20 < status['capture']['eye_detected_fps'] <= status['capture']['eye_fps'] + 1
+    capture = console.studio.capture
+    capture.eye.fps, capture.eye.name, capture.eye.size = 1000., 'USB Camera', (320, 240)   # as if the format had promised 1000 frames a second
+    capture.eye.rate = lambda: 120.; capture.started -= studio_app.RATE_CHECK_S + 1
+    console.studio._watch(); console.studio._watch()
+    said = [line for line in console.status()['log'] if '实际只送来约' in line]
+    assert len(said) == 1 and '眼相机“USB Camera”按 320×240 @ 1000 帧/秒打开，实际只送来约 120 帧/秒' in said[0]
 
 
 def test_capture_streams_check_calibration_and_preview_on_the_synthetic_wearer(console):

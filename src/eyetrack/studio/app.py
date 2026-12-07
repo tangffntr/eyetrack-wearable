@@ -35,6 +35,8 @@ JOB_ERRORS = (JobError, TypeError, ValueError, OSError, zipfile.BadZipFile)
 
 DEFAULT_SETTINGS = {'radius': 72., 'follow_speed': 12., 'trail_ms': 200., 'glow': 32., 'wobble': 6., 'eye_inset': False, 'readouts': False}
 SCENE_CAMERA, EYE_CAMERA = 'HBVCAM Camera', 'USB Camera'
+RATE_CHECK_S = 4.           # a camera's frame rate is judged once capture has run this long
+SLOW_SHARE = .6             # below this share of the frame rate its format promised, a camera is said to be slow
 MIME = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
         '.jpg': 'image/jpeg', '.png': 'image/png', '.mp4': 'video/mp4', '.json': 'application/json; charset=utf-8'}
 
@@ -60,7 +62,7 @@ class Studio:
         self.capture = None; self.calibration = None; self.synthetic = None
         self.cameras = []; self.formats = {}; self.checked = False; self.checking = False
         self.settings = dict(DEFAULT_SETTINGS); self.record = False; self.recording = None; self.active_mapping = None; self.announced = None
-        self.seen = None; self.monitoring = True
+        self.seen = None; self.monitoring = True; self.rated = False
 
     def note(self, text):
         with self.lock: self.log.append(f'{time.strftime("%H:%M:%S")}  {text}'); del self.log[:-60]
@@ -106,7 +108,7 @@ class Studio:
             return {'ok': False, 'error': str(error)}
         capture.notes = (f"sources: {source}; scene {_source_label(scene)}; eye {_source_label(eye)}",)
         with self.lock:
-            self.capture = capture; self.checking = False; self.announced = None
+            self.capture = capture; self.checking = False; self.announced = None; self.rated = False
             self.calibration = live.LiveCalibration(self.schedule, capture.tracker, capture.watcher, self.root / 'outputs', self.root / 'recordings')
             if self.active_mapping: self._apply(self.active_mapping, quiet=True)
             if self.record: self._record_start()
@@ -139,7 +141,7 @@ class Studio:
         self.checking = False                                  # the check picture gives way to the calibration targets
         token = self.calibration.begin()
         if self.synthetic: self.synthetic.look(.5, .5)
-        self.note(f'开始屏幕标定（约 {self.schedule["duration_s"]:g} 秒）')
+        self.note(f'开始屏幕标定（约 {round(self.schedule["duration_s"])} 秒）')
         return {'ok': True, 'token': token, 'schedule': {k: v for k, v in self.schedule.items() if k != 'by_id'}}
 
     def target_shown(self, body):
@@ -223,7 +225,7 @@ class Studio:
         if capture and capture.watcher and capture.watcher.latest:
             latest = capture.watcher.latest; screen = {k: latest[k] for k in ('found', 'markers', 'target_score', 'fraction')}
         with self.lock: log = list(self.log)
-        return {'capture': capture.snapshot() if capture else {'running': False, 'scene_fps': 0., 'eye_fps': 0., 'scene_size': None, 'eye_size': None, 'error': None, 'source': None},
+        return {'capture': capture.snapshot() if capture else {'running': False, 'scene_fps': 0., 'eye_fps': 0., 'eye_detected_fps': 0., 'scene_size': None, 'eye_size': None, 'error': None, 'source': None},
                 'source_mode': 'synthetic' if self.synthetic_on else 'replay' if self.replay['scene'] or self.replay['eye'] else 'camera',
                 'screen': screen, 'calibration': calibration, 'record': self.record, 'recording': self.recording.name if self.recording else None,
                 'settings': self.settings, 'log': log[::-1][:14], 'active_mapping': self.active_mapping.name if self.active_mapping else None,
@@ -243,6 +245,15 @@ class Studio:
         if state['error'] and not capture.running:
             self.note(f'采集中断：{state["error"]}'); self.stop_capture(); return
         if capture.running: self.calibration.watchdog(state['scene_size'])
+        if capture.running and not self.rated and time.time() - capture.started > RATE_CHECK_S:
+            self.rated = True                                     # said once per capture: a camera far slower than its format
+            for source, role in ((capture.scene, '场景相机'), (capture.eye, '眼相机')):
+                promised = getattr(source, 'fps', None)
+                if not promised: continue                          # pictures made to a plan, or a recording played back
+                given = source.rate()
+                if given < SLOW_SHARE * promised:
+                    self.note(f'{role}“{source.name}”按 {"×".join(str(int(v)) for v in source.size)} @ {promised:g} 帧/秒打开，实际只送来约 {given:.0f} 帧/秒。'
+                              '常见原因：光线太暗，相机自动把曝光拉长了；或者 USB 口、集线器太慢，把相机直接接在电脑上再试。')
         seen = None                                             # what the check picture found: noted when it changes
         latest = capture.watcher.latest if self.checking and capture.watcher else None
         if latest: seen = (bool(latest['found']), latest['markers'])
@@ -255,6 +266,8 @@ class Studio:
             held = (calibration.result.get('held_out') or {}).get('median_px')
             self.note(f'屏幕标定完成：独立检验点偏差中位数 {held:.1f} 像素' if held is not None else '屏幕标定完成，这次没有可用的独立检验点')
             self.note(f'标定结果保存在 outputs\\{calibration.folder.name}')
+            if calibration.afterwards:
+                self.note(f'这次有 {calibration.afterwards} 帧眼相机画面是标定结束后补检的：实时检测没跟上，标定不受影响，预览的气泡可能不够跟手')
             if self.recording and self.recording.is_dir():
                 shutil.copy(calibration.folder / 'live_calibration.json', self.recording / 'live_calibration.json')
                 self.note('这次标定的目标顺序和时间也存进了录像文件夹（live_calibration.json）')
