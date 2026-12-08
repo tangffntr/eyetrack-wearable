@@ -100,7 +100,7 @@ def calibration_context(mapping_path,recording):
             'accuracy_on_applied_frames':'unknown; these frames are not measured against any target'}
 
 
-def render(recording,eye,eyes,scenes,mapped,model,output,*,video,title,legend,footer,targets=None,segments=None,start_s=None,end_s=None,trail=0):
+def render(recording,eye,eyes,scenes,mapped,model,output,*,video,title,legend,footer,targets=None,segments=None,start_s=None,end_s=None,trail=0,progress=None):
     """Encode a constant-frame-rate preview; each output frame names the nearest original samples.
 
     ``targets`` (one row per scene frame) and ``segments`` only add the detected target cross
@@ -166,6 +166,7 @@ def render(recording,eye,eyes,scenes,mapped,model,output,*,video,title,legend,fo
                 cv2.putText(frame,status_text,(TEXT_X,SCENE_HEIGHT+76),0,.6,color,1,cv2.LINE_AA)
                 cv2.putText(frame,footer,(TEXT_X,SCENE_HEIGHT+102),0,.55,(220,220,220),1,cv2.LINE_AA)
                 writer.write(frame);counts[status]+=1
+                if progress and (i % 30 == 0 or i+1 == count):progress(i+1,count)
                 table.writerow(dict(zip(ASSOCIATION_FIELDS,[i+1,i/FPS,scene.frame,scene.host_batch_us,(scene.host_batch_us-origin)/1e6,row['frame'],row['host_batch_us'],delta,status,
                                          value['x_scene_px'],value['y_scene_px'],value['support_signed_distance_eye_px'],role,target_id,
                                          t['target_scene'][0] if t is not None and t.get('target_valid') else '',t['target_scene'][1] if t is not None and t.get('target_valid') else '',scene.frame==previous])))
@@ -225,6 +226,36 @@ def run(root,recording,eye_run,mapping_path,output,*,start_s=None,end_s=None,tar
     print(json.dumps({'output':str(output),'eye_status':dict(eye_counts),'preview_status':summary['preview_status_counts'],'frames':summary['output_frames']},indent=2))
 
 
+def render_validation(recording,eye_run,mapping_path,recovery,method,output):
+    """Use this recording's fitted mapping and observed target positions, without fitting again."""
+    model=json.loads(mapping_path.read_text(encoding='utf8'))
+    correspondence=json.loads((mapping_path.parent/'correspondences.json').read_text(encoding='utf8'))
+    scenes=read_index(recording/'environment-frames.csv')
+    if method=='slides':
+        from .calibration import load_scene_targets
+        targets=load_scene_targets(recovery,scenes)
+        segments=correspondence
+    else:
+        from .marker_calibration import load_markers,overlay_targets
+        markers,_=load_markers(recovery,scenes)
+        targets,segments=overlay_targets(markers,correspondence)
+    if not any(t['target_valid'] for t in targets):
+        raise ValueError('这段录像没有检出有效的标定目标。')
+    eye,eyes=load_eye_samples(recording,eye_run)
+    hull=support_hull(model,correspondence)
+    output.mkdir(parents=True,exist_ok=False)
+    mapped,_=map_eye_samples(model,hull,eye,output/'gaze_samples.csv')
+    summary=render(recording,eye,eyes,scenes,mapped,model,output,video='calibrated_scene_overlay.mp4',
+                   targets=targets,segments=segments,title='CALIBRATION VALIDATION | YELLOW: estimate | CYAN: target',
+                   legend='Orange dashed: outside the support of the fitted points',
+                   footer=f"{len(model['fit_target_ids'])}-point {model['kind']} fit. Timestamp delta is host receipt, not exposure sync.",
+                   progress=lambda done,total:print(f'progress validation {done} {total}',flush=True))
+    if not any(summary['preview_status_counts'].get(status) for status in DRAWN):
+        raise ValueError('场景画面没有匹配到可绘制的注视估计。')
+    summary['size_px']=[WIDTH,HEIGHT]
+    dump_json(output/'overlay_summary.json',summary)
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--recording',required=True)
@@ -236,7 +267,14 @@ def main():
     parser.add_argument('--targets',help='scene_targets.jsonl of the same recording; draws detected targets')
     parser.add_argument('--video',default='transferred_calibration_overlay.mp4')
     parser.add_argument('--trail',type=int,default=0,help='past output frames drawn as a fading line; display only')
+    parser.add_argument('--validation-method',choices=('slides','card'),help='render observed targets from a fitted calibration')
+    parser.add_argument('--recovery',help='target detection directory for the same recording')
     args=parser.parse_args();root=Path(__file__).resolve().parents[2]
+    if args.validation_method:
+        if not args.recovery:parser.error('--validation-method requires --recovery')
+        render_validation(root/args.recording,root/args.eye_results,root/args.mapping,root/args.recovery,
+                          args.validation_method,root/args.output)
+        return
     run(root,root/args.recording,root/args.eye_results,root/args.mapping,root/args.output,start_s=args.start,end_s=args.end,
         targets_path=root/args.targets if args.targets else None,video=args.video,trail=args.trail)
 

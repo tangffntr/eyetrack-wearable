@@ -12,7 +12,7 @@ from ...apply_calibration import map_sample
 from ...detection import PupilDetector, detection_columns
 from .hub import Hub
 
-RING_S = 40.               # seconds of eye samples kept in memory, for the windows of a calibration
+RING_S = 90.               # seconds of eye samples kept in memory, for the windows of a calibration
 BATCH = 4                  # samples handed over together at most while the eye stream is behind
 
 

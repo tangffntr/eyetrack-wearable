@@ -316,7 +316,7 @@ body.theatre-open .toast { z-index: 200; }
           <button type="button" class="step-head" aria-expanded="false" aria-controls="bodyCalibration"><span class="num">03</span><span class="title">屏幕标定</span><span class="state" id="stCalibration">未标定</span><svg class="icon chev" aria-hidden="true"><use href="#i-chevron"></use></svg></button>
           <div class="step-body" id="bodyCalibration">
             <div class="row">
-              <button type="button" class="btn primary" id="startCalibration" disabled>开始标定 · 约 22 秒</button>
+              <button type="button" class="btn primary" id="startCalibration" disabled>开始标定（约 47 秒）</button>
               <button type="button" class="btn" id="loadMapping" disabled aria-expanded="false" aria-controls="savedRow">载入已有标定</button>
             </div>
             <div class="row" id="savedRow" hidden>
@@ -324,7 +324,7 @@ body.theatre-open .toast { z-index: 200; }
               <button type="button" class="btn" id="loadSaved">载入</button>
             </div>
             <p class="note" id="savedHint" hidden></p>
-            <p class="note" id="calHint">标定画面会占满整个屏幕，依次出现 13 个目标，请佩戴者只看每个目标的中心。中途按 Esc 会中止。</p>
+            <p class="note" id="calHint">标定画面会占满整个屏幕，依次出现 13 个目标，每个停留 3 秒。请持续看着当前目标的中心，直到目标切换。中途按 Esc 会中止。</p>
             <p class="note" id="calProgress" hidden></p>
             <div id="calResult" hidden></div>
           </div>
@@ -411,7 +411,7 @@ body.theatre-open .toast { z-index: 200; }
           <div class="stage"><div class="stage-track"><i></i></div><div class="stage-name"><span>标定</span><b>—</b></div></div>
           <div class="stage"><div class="stage-track"><i></i></div><div class="stage-name"><span>生成视频</span><b>—</b></div></div>
         </div>
-        <p class="note" id="jobDetail">选择录像后点“分析录像”。三个视频在最后一步生成，耗时和录像长度成正比。</p>
+        <p class="note" id="jobDetail">选择录像后点“分析录像”。视频在最后一步生成，耗时和录像长度成正比。</p>
       </section>
       <section aria-labelledby="offRange">
         <h3 id="offRange"><span class="stepno">3</span>任务段</h3>
@@ -420,13 +420,15 @@ body.theatre-open .toast { z-index: 200; }
           <div class="field"><label for="gazeEnd">终点（秒，留空到结尾）</label><input type="number" id="gazeEnd" step="0.1" placeholder="到结尾" disabled></div>
           <button type="button" class="btn primary" id="renderVideos" disabled>生成视频</button>
         </div>
+        <label class="switch"><input type="checkbox" id="renderValidation" checked>生成标定验证叠加视频</label>
+        <p class="note">第四个视频保留整段录像，便于查看目标和注视点。</p>
         <p class="note">分析后会填入建议的起点：最后一个标定停留段结束后 0.5 秒。第三个视频取这一段。</p>
       </section>
     </div>
     <div class="result">
       <section aria-labelledby="offResult">
         <h3 id="offResult"><span class="stepno">4</span>结果</h3>
-        <div id="resultEmpty"><p class="muted">分析完成后，这里显示标定准确度和三个视频。</p></div>
+        <div id="resultEmpty"><p class="muted">分析完成后，这里显示标定准确度和生成的视频。</p></div>
         <div id="resultBody" hidden>
           <p class="note" id="resultHead"></p>
           <div class="figures">

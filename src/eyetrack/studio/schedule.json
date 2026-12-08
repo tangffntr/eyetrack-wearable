@@ -4,8 +4,8 @@
     7.5
   ],
   "coordinate_definition": "full slide canvas normalized x right, y down; the console page draws the target there",
-  "duration_s": 21.5,
-  "order": "centre 2 s, then the 9 fitted targets of the 3x3 grid (15% / 50% / 85%), then 4 held-out targets inside them",
+  "duration_s": 47.2,
+  "order": "centre 3 s, then the 9 fitted targets of the 3x3 grid (15% / 50% / 85%), then 4 held-out targets inside them",
   "timing_note": "each target is shown duration_s and followed by gap_s without a target; the page reports every target as it appears",
   "training_roles": [
     "fit"
@@ -19,10 +19,10 @@
       "target_id": "准备",
       "x_norm": 0.5,
       "y_norm": 0.5,
-      "duration_s": 2.0,
+      "duration_s": 3.0,
       "gap_s": 0.0,
       "role": "prepare_not_fit",
-      "notes": "中心圆环出现 2 秒，让佩戴者坐好并看向屏幕中心；不参与拟合。"
+      "notes": "中心圆环出现 3 秒，让佩戴者坐好并看向屏幕中心。准备阶段不参与拟合。"
     },
     {
       "slide": 2,
@@ -31,8 +31,8 @@
       "target_id": "C5",
       "x_norm": 0.5,
       "y_norm": 0.5,
-      "duration_s": 1.2,
-      "gap_s": 0.3,
+      "duration_s": 3.0,
+      "gap_s": 0.4,
       "role": "fit"
     },
     {
@@ -42,8 +42,8 @@
       "target_id": "C1",
       "x_norm": 0.15,
       "y_norm": 0.15,
-      "duration_s": 1.2,
-      "gap_s": 0.3,
+      "duration_s": 3.0,
+      "gap_s": 0.4,
       "role": "fit"
     },
     {
@@ -53,8 +53,8 @@
       "target_id": "C3",
       "x_norm": 0.85,
       "y_norm": 0.15,
-      "duration_s": 1.2,
-      "gap_s": 0.3,
+      "duration_s": 3.0,
+      "gap_s": 0.4,
       "role": "fit"
     },
     {
@@ -64,8 +64,8 @@
       "target_id": "C7",
       "x_norm": 0.15,
       "y_norm": 0.85,
-      "duration_s": 1.2,
-      "gap_s": 0.3,
+      "duration_s": 3.0,
+      "gap_s": 0.4,
       "role": "fit"
     },
     {
@@ -75,8 +75,8 @@
       "target_id": "C9",
       "x_norm": 0.85,
       "y_norm": 0.85,
-      "duration_s": 1.2,
-      "gap_s": 0.3,
+      "duration_s": 3.0,
+      "gap_s": 0.4,
       "role": "fit"
     },
     {
@@ -86,8 +86,8 @@
       "target_id": "C2",
       "x_norm": 0.5,
       "y_norm": 0.15,
-      "duration_s": 1.2,
-      "gap_s": 0.3,
+      "duration_s": 3.0,
+      "gap_s": 0.4,
       "role": "fit"
     },
     {
@@ -97,8 +97,8 @@
       "target_id": "C8",
       "x_norm": 0.5,
       "y_norm": 0.85,
-      "duration_s": 1.2,
-      "gap_s": 0.3,
+      "duration_s": 3.0,
+      "gap_s": 0.4,
       "role": "fit"
     },
     {
@@ -108,8 +108,8 @@
       "target_id": "C4",
       "x_norm": 0.15,
       "y_norm": 0.5,
-      "duration_s": 1.2,
-      "gap_s": 0.3,
+      "duration_s": 3.0,
+      "gap_s": 0.4,
       "role": "fit"
     },
     {
@@ -119,8 +119,8 @@
       "target_id": "C6",
       "x_norm": 0.85,
       "y_norm": 0.5,
-      "duration_s": 1.2,
-      "gap_s": 0.3,
+      "duration_s": 3.0,
+      "gap_s": 0.4,
       "role": "fit"
     },
     {
@@ -130,8 +130,8 @@
       "target_id": "V1",
       "x_norm": 0.325,
       "y_norm": 0.325,
-      "duration_s": 1.2,
-      "gap_s": 0.3,
+      "duration_s": 3.0,
+      "gap_s": 0.4,
       "role": "validation_unseen"
     },
     {
@@ -141,8 +141,8 @@
       "target_id": "V2",
       "x_norm": 0.675,
       "y_norm": 0.325,
-      "duration_s": 1.2,
-      "gap_s": 0.3,
+      "duration_s": 3.0,
+      "gap_s": 0.4,
       "role": "validation_unseen"
     },
     {
@@ -152,8 +152,8 @@
       "target_id": "V3",
       "x_norm": 0.675,
       "y_norm": 0.675,
-      "duration_s": 1.2,
-      "gap_s": 0.3,
+      "duration_s": 3.0,
+      "gap_s": 0.4,
       "role": "validation_unseen"
     },
     {
@@ -163,8 +163,8 @@
       "target_id": "V4",
       "x_norm": 0.325,
       "y_norm": 0.675,
-      "duration_s": 1.2,
-      "gap_s": 0.3,
+      "duration_s": 3.0,
+      "gap_s": 0.4,
       "role": "validation_unseen"
     }
   ]

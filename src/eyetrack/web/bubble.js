@@ -94,15 +94,11 @@
 
   var VERT = [
     'attribute vec2 aPos;',
-    'uniform vec2 uCanvas;',
-    'varying vec2 vPos;',
     'void main() {',
-    '  vPos = (aPos * 0.5 + 0.5) * uCanvas + 0.5;',
     '  gl_Position = vec4(aPos, 0.0, 1.0);',
     '}'].join('\n');
   var FRAG = [
     'precision highp float;',
-    'varying vec2 vPos;',
     'uniform vec2 uCanvas;',
     'uniform vec4 uRect;',
     'uniform sampler2D uScene;',
@@ -117,7 +113,9 @@
     'uniform float uClock;',
     'uniform float uOpacity;',
     'void main() {',
-    '  vec2 uv = (vPos - uRect.xy) / uRect.zw;',
+    // Image rows and gaze coordinates both start at the top of the preview.
+    '  vec2 screen = vec2(gl_FragCoord.x, uCanvas.y - gl_FragCoord.y);',
+    '  vec2 uv = (screen - uRect.xy) / uRect.zw;',
     '  vec3 colour = vec3(0.0);',
     '  if (uHasFrame > 0.5 && uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0) {',
     '    colour = texture2D(uScene, uv).rgb;',

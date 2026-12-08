@@ -442,7 +442,14 @@ def make_handler(studio):
             if path == '/api/offline/open': studio.offline.open(folder=str(body.get('path') or '')); return {'ok': True}
             if path == '/api/offline/analyze': studio.offline.analyze(body.get('options')); return {'ok': True}
             if path == '/api/offline/answer': studio.offline.answer(body.get('value')); return {'ok': True}
-            if path == '/api/offline/render': studio.offline.render(body.get('start'), body.get('end')); return {'ok': True}
+            if path == '/api/offline/render':
+                studio.offline.render(body.get('start'), body.get('end'), body.get('validation') is not False)
+                return {'ok': True}
+            if path == '/api/offline/open-validation':
+                if self.headers.get('Sec-Fetch-Site') not in (None, 'same-origin'):
+                    raise ValueError('请从当前控制台打开视频。')
+                studio.offline.open_validation()
+                return {'ok': True}
             if path == '/api/offline/cancel': studio.offline.cancel(); return {'ok': True}
             return {'ok': False, 'error': 'not found'}
 

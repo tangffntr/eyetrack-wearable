@@ -149,16 +149,23 @@ def scene_scale(recording):
     return np.array([float(image.shape[1]),float(image.shape[0])])
 
 
+def load_scene_targets(recovery,scenes):
+    with (recovery/'scene_targets.jsonl').open(encoding='utf8') as stream:
+        targets=[json.loads(line) for line in stream]
+    if [(t['frame'],t['host_batch_us']) for t in targets]!=[(r.frame,r.host_batch_us) for r in scenes]:
+        raise ValueError('屏幕目标检测结果与场景帧索引不一致。')
+    return targets
+
+
 def run(root,recording,eye_run,recovery,manifest_path,output,overlay=True):
     output.mkdir(parents=True,exist_ok=False)
     scale=scene_scale(recording)
     eye,eyes=load_eye_samples(recording,eye_run)
-    targets=[json.loads(line) for line in (recovery/'scene_targets.jsonl').open(encoding='utf8')]
     segs=json.loads((recovery/'segments.json').read_text(encoding='utf8'))
     manifest=json.loads(manifest_path.read_text(encoding='utf8'))
     segments=attach_roles(segs,manifest)
     scene_records=read_index(recording/'environment-frames.csv')
-    if len(targets)!=len(scene_records):raise ValueError('Target recovery does not match the scene index')
+    targets=load_scene_targets(recovery,scene_records)
     scene_times=[r.host_batch_us for r in scene_records]
     eye_times=[int(r['host_batch_us']) for r in eye]
     correspondence=[];window_rows=[]

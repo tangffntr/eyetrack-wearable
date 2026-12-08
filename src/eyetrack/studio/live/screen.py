@@ -12,7 +12,7 @@ from ...scene_targets import SIZE, detect_scene
 
 ANALYZE_HZ = 10.            # scene frames looked at per second; a full search costs about 100 ms, a hinted one 20 ms
 TARGET_SCORE = .65          # the same threshold as the offline target recovery
-KEEP_S = 40.
+KEEP_S = 90.
 
 
 def analyze(data, near=None, t_us=None):

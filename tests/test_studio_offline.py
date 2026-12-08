@@ -119,7 +119,7 @@ def test_a_zip_on_a_stream_is_unpacked_and_used(project):
     assert job.snapshot()['state'] == 'failed' and '已经存在' in job.snapshot()['error']
 
 
-def test_recording_in_three_videos_out_with_the_questions_on_the_way(project):
+def test_recording_in_four_videos_out_with_the_questions_on_the_way(project):
     root, recording = project
     before = fingerprint(recording)
     plain = root / 'recordings' / 'plain'; plain.mkdir()                      # the same recording without its live_calibration.json
@@ -175,18 +175,19 @@ def test_recording_in_three_videos_out_with_the_questions_on_the_way(project):
     state = wait(job)
     assert state['state'] == 'done', state['error']
     videos = state['result']['videos']
-    assert [v['name'] for v in videos] == VIDEOS
+    assert [v['name'] for v in videos] == VIDEOS + ['04_标定验证叠加视频.mp4']
     for video in videos:
         original, web, still = job.paths(video['key'])
         assert original.is_file() and still.is_file() and video['bytes'] == original.stat().st_size
         assert video['url'] == f'/api/offline/video/{video["key"]}' and video['still'] == f'/api/offline/still/{video["key"]}'
         assert video['playable'] is web.is_file() and (web.is_file() or ffmpeg is None)
     assert [v['seconds'] for v in videos][:2] == pytest.approx([20.4, 20.4], abs=.2)
+    assert videos[3]['seconds'] == pytest.approx(20.4, abs=.2)
     assert videos[2]['seconds'] == pytest.approx(20.4 - start, abs=.2)            # the bubble video is the task segment only
     for name in ('session.json', 'eye/samples.csv', 'mapping/mapping.json', 'mapping/accuracy_zh.json', 'mapping/准确度报告.md', 'videos/presentation_summary.json'):
         assert (job.output / name).is_file(), name
     assert fingerprint(recording) == before and fingerprint(plain) == before_plain   # recordings are only read
-    job.render(start, None)                                                    # rendering again replaces the earlier set
+    job.render(start, None, validation=False)                                 # rendering again replaces the earlier set
     state = wait(job)
     assert state['state'] == 'done' and len(state['result']['videos']) == 3
     web = job.output / 'videos' / 'web'

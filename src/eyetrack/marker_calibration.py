@@ -133,9 +133,15 @@ def detect(root,recording,output,dictionary_name=DICTIONARY_NAME,marker_id=DEFAU
 def load_markers(detections,scenes):
     summary=json.loads((detections/'detection_summary.json').read_text(encoding='utf8'))
     with (detections/'marker_samples.jsonl').open(encoding='utf8') as stream:markers=[json.loads(line) for line in stream]
-    if summary['scene_frames']!=len(scenes) or [m['frame'] for m in markers]!=[r.frame for r in scenes]:
+    if summary['scene_frames']!=len(scenes) or [(m['frame'],m['host_batch_us']) for m in markers]!=[(r.frame,r.host_batch_us) for r in scenes]:
         raise ValueError('Marker detection was run on a different scene index')
     return markers,summary
+
+
+def overlay_targets(markers,correspondence):
+    targets=[{'target_valid':m['detected'],'target_scene':m['center'] if m['detected'] else None,'in_view':m['detected']} for m in markers]
+    segments=[{'start_host_us':r['start'],'end_host_us':r['end'],'role':r['role'],'target_id':r['target_id']} for r in correspondence]
+    return targets,segments
 
 
 def pair_frames(scenes,markers):
@@ -223,7 +229,7 @@ def analyse_dwell(dwell,valid_eye,pairs,pixel_scale=1.):
          'marker_spread_p05_p95_px':float(np.linalg.norm(np.percentile(centres,95,axis=0)-np.percentile(centres,5,axis=0))) if len(centres) else None,
          'marker_side_px':float(np.median([p['side'] for p in inside])) if inside else None,
          'marker_side_ratio':float(np.median([p['ratio'] for p in inside])) if inside else None,
-         'kept_eye_samples':0,'usable':False,'unusable_reason':'','stability_warning':False}
+         'kept_eye_samples':0,'eye_spread_p05_p95_px':None,'usable':False,'unusable_reason':'','stability_warning':False}
     if len(samples)<MIN_PAIRED:
         row['unusable_reason']=f'fewer than {MIN_PAIRED} pupil samples paired with the marker';return row
     keep=robust_keep(samples[:,:2]);kept=samples[keep]
@@ -588,8 +594,7 @@ def fit(root,recording,eye_run,detections,output,breaks_s=(),card_distance_cm=No
     plot_evaluation(evaluations,output)
     if not overlay:return report
     mapped,eye_counts=map_eye_samples(model,hull,eye,output/'gaze_samples.csv',list(candidates.values()))
-    targets=[{'target_valid':m['detected'],'target_scene':m['center'] if m['detected'] else None,'in_view':m['detected']} for m in markers]
-    segments=[{'start_host_us':r['start'],'end_host_us':r['end'],'role':r['role'],'target_id':r['target_id']} for r in correspondence]
+    targets,segments=overlay_targets(markers,correspondence)
     overlay=render(recording,eye,eyes,scenes,mapped,model,output,video='calibrated_scene_overlay.mp4',targets=targets,segments=segments,
                    title='MARKER CALIBRATION DEMO (PROVISIONAL) | YELLOW: estimate | CYAN: marker centre',
                    legend='Orange dashed: outside the support of the fitted points',

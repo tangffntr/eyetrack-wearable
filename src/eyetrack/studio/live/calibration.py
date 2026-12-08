@@ -13,7 +13,7 @@ from ...calibration import accuracy_markdown, accuracy_summary, fit_and_evaluate
 from ...cli import dump_json
 from .jpeg import host_time_us
 
-WINDOW_S = (.45, 1.10)      # seconds after a target is shown: the eye has arrived, the next target is not up yet
+WINDOW_S = (.60, 2.80)      # seconds after a target is shown: the eye has arrived, the next target is not up yet
 MIN_EYE, MIN_SCENE = 30, 3  # pupil samples and scene frames with the target that a window must hold
 SCOPE = 'this wearer, this wearing session, at the distance of the screen used to calibrate; not physical 3D gaze'
 METHOD = 'live screen calibration; targets drawn by the console page, which reports when each one appears'

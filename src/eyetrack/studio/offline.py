@@ -33,7 +33,9 @@ STAGES = ('识别标定方式', '眼动检测', '标定', '生成视频')
 PROCESSED = re.compile(r'Processed (\d+)/(\d+) frames')
 COUNTED = re.compile(r'(\d+) / (\d+)$')
 RENDERED = re.compile(r'progress (pupil|model|gaze) (\d+) (\d+)')
-VIDEOS = {'pupil': '01_二维瞳孔椭圆.mp4', 'model': '02_三维眼模型.mp4', 'gaze': '03_场景注视叠加.mp4'}
+VALIDATION_VIDEO = '04_标定验证叠加视频.mp4'
+VIDEOS = {'pupil': '01_二维瞳孔椭圆.mp4', 'model': '02_三维眼模型.mp4', 'gaze': '03_场景注视叠加.mp4',
+          'validation': VALIDATION_VIDEO}
 METHOD_ZH = {'card': '卡片标定', 'slides': '幻灯片标定', 'mapping': '已有的标定文件'}
 CONFIG = 'configs/eye_experiment.json'
 ONE_PHASE = 'one phase'     # how the card calibration's report says that every dwell was fitted
@@ -237,8 +239,8 @@ class OfflineJob:
             self._set(manifest=Path(value), manifest_rejected=None)
         self.analyze({'cal_mode': value} if kind == 'calibration_mode' else None)     # the same way as before: go on, nothing is done again
 
-    def render(self, start, end):
-        """Start the fourth stage: the three videos of the task segment."""
+    def render(self, start, end, validation=True):
+        """Render the existing outputs, with optional full-recording calibration validation."""
         if self.state not in ('ready', 'done'): raise JobError('先完成分析，再生成视频。')
         if self.busy(): raise JobError('正在处理，请稍等。')
         try: start = float(start)
@@ -247,7 +249,7 @@ class OfflineJob:
         duration = (self.result or {}).get('duration_s')
         if start < 0 or (duration is not None and start >= duration): raise JobError(f'起点要在 0 到 {duration:g} 秒之间。')
         if end is not None and (end <= start or (duration is not None and end > duration)): raise JobError(f'终点要大于起点，且不超过 {duration:g} 秒。')
-        self._set(range=[start, end], state='rendering', error=None, needs=None); self.progress[3] = 0.
+        self._set(range=[start, end], state='rendering', error=None, needs=None, include_validation=validation); self.progress[3] = 0.
         self.cancelled = False; self._start(self._render)
 
     def cancel(self):
@@ -526,18 +528,55 @@ class OfflineJob:
                 if m:
                     # The three videos are made at the same time: how far the stage is, is the mean of how far each of them is.
                     parts[m[1]] = min(1., int(m[2]) / max(int(m[3]), 1))
-                    self._stage(3, sum(parts.get(kind, 0.) for kind in order) / len(order),
+                    self._stage(3, (.72 if self.include_validation else .96) * sum(parts.get(kind, 0.) for kind in order) / len(order),
                                 '三个视频的进度：' + '、'.join(f'{names[kind]} {int(parts.get(kind, 0.) * 100)}%' for kind in order))
             arguments = ['-m', 'eyetrack.presentation', '--recording', str(self.recording), '--eye-results', str(self.eye_run),
                          '--mapping', str(self.mapping / 'mapping.json'), '--output', str(videos), '--progress']
             if start > 0: arguments += ['--gaze-start', f'{start:g}']
             if end is not None: arguments += ['--gaze-end', f'{end:g}']
             for _ in self._run(arguments, (parsed,)): pass
+            validation_warning = None
+            if self.include_validation:
+                try: self._render_validation(videos)
+                except JobError as error:
+                    if self.cancelled or self.halt.is_set(): raise
+                    validation_warning = f'标定验证叠加视频未生成：{error}'
+                    self.note(validation_warning)
             self._stage(3, .98, '转成浏览器能播放的格式…'); self._transcode(videos)
-            self._set(result=dict(self.result, gaze_start=start, gaze_end=end, videos=self._videos(videos)), state='done')
-            self._stage(3, 1., None); self._set(detail='三个视频已生成。'); self.note('三个视频已生成')
+            outputs = self._videos(videos)
+            self._set(result=dict(self.result, gaze_start=start, gaze_end=end, videos=outputs,
+                                  validation_warning=validation_warning), state='done')
+            self._stage(3, 1., None); self._set(detail=f'{len(outputs)} 个视频已生成。')
         except JobError as error: self._fail(str(error))
         except Exception as error: self._fail(f'生成视频时出错：{type(error).__name__}: {error}')
+
+    def _render_validation(self, videos):
+        if self.method not in ('slides', 'card'):
+            raise JobError('载入的映射没有本次录像的目标检测记录。请按原录像使用的标定方式重新分析。')
+        target_file = 'scene_targets.jsonl' if self.method == 'slides' else 'marker_samples.jsonl'
+        if not (self.recovery / target_file).is_file():
+            raise JobError('本次录像缺少标定目标检测结果。')
+        details = videos / 'validation'
+        self._stage(3, .72, '标定验证叠加视频 0%')
+        def parsed(line):
+            match = re.fullmatch(r'progress validation (\d+) (\d+)', line)
+            if match:
+                fraction = int(match[1]) / int(match[2])
+                self._stage(3, .72 + .24 * fraction, f'标定验证叠加视频 {int(fraction * 100)}%')
+        arguments = ['-m', 'eyetrack.apply_calibration', '--validation-method', self.method,
+                     '--recording', str(self.recording), '--eye-results', str(self.eye_run),
+                     '--mapping', str(self.mapping / 'mapping.json'), '--recovery', str(self.recovery),
+                     '--output', str(details)]
+        for _ in self._run(arguments, (parsed,)): pass
+        (details / 'calibrated_scene_overlay.mp4').replace(videos / VALIDATION_VIDEO)
+
+    def open_validation(self):
+        with self.lock:
+            if self.state != 'done' or not self.output: raise JobError('标定验证视频尚未生成。')
+            path = self.output / 'videos' / VALIDATION_VIDEO
+            if not path.is_file(): raise JobError('找不到标定验证视频。')
+        try: os.startfile(str(path))
+        except (OSError, AttributeError) as error: raise JobError(f'无法打开视频：{error}') from None
 
     def _transcode(self, videos):
         """H.264 copies of the three videos in ``videos/web``, so the page can play them; the originals stay.
@@ -572,22 +611,29 @@ class OfflineJob:
 
     def _videos(self, videos):
         summary = json.loads((videos / 'presentation_summary.json').read_text(encoding='utf8')) if (videos / 'presentation_summary.json').is_file() else {}
+        validation_summary = videos / 'validation' / 'overlay_summary.json'
+        if validation_summary.is_file():
+            summary['validation'] = json.loads(validation_summary.read_text(encoding='utf8'))
         out = []
         for key, name in VIDEOS.items():
             path = videos / name
             if not path.is_file(): continue
-            stills = sorted(videos.glob(f'preview_{key}_*.jpg'))
+            stills = self._stills(videos, key)
             size = summary.get(key, {}).get('size_px'); frames = summary.get(key, {}).get('output_frames')
             out.append({'key': key, 'name': name, 'url': f'/api/offline/video/{key}', 'still': f'/api/offline/still/{key}' if stills else None,
                         'playable': (videos / 'web' / name).is_file(), 'bytes': path.stat().st_size,
                         'size': [int(v) for v in size] if size else None, 'seconds': round(frames / 30, 1) if frames else None})
         return out
 
+    def _stills(self, videos, key):
+        return sorted((videos / 'validation').glob('preview_*s.jpg') if key == 'validation'
+                      else videos.glob(f'preview_{key}_*.jpg'))
+
     def paths(self, key):
-        """(original, browser copy, a still) of one rendered video; ``key`` is pupil, model or gaze."""
+        """Original, browser copy and a representative still of a rendered video."""
         videos = self.output / 'videos' if self.output else None
         if videos is None or key not in VIDEOS: return None
-        stills = sorted(videos.glob(f'preview_{key}_*.jpg'))
+        stills = self._stills(videos, key)
         return (videos / VIDEOS[key] if (videos / VIDEOS[key]).is_file() else None, videos / 'web' / VIDEOS[key],
                 stills[min(1, len(stills) - 1)] if stills else None)
 

@@ -523,7 +523,7 @@
     set('jobDetail', o.detail || JOB_IDLE);
     $('jobDetail').classList.toggle('is-bad', o.state === 'failed');
     var ready = o.state === 'ready' || o.state === 'done';
-    $('gazeStart').disabled = $('gazeEnd').disabled = $('renderVideos').disabled = !ready;
+    $('gazeStart').disabled = $('gazeEnd').disabled = $('renderVideos').disabled = $('renderValidation').disabled = !ready;
     if (o.result && off.key !== o.output) {                      // 新的一份分析结果：填入建议的任务段起点
       off.key = o.output;
       $('gazeStart').value = o.result.gaze_start == null ? '0' : o.result.gaze_start; $('gazeEnd').value = '';
@@ -533,7 +533,7 @@
     if (o.state !== off.state) {                                 // 只在状态变化时提示一次；页面刚打开时看到的状态不提示
       if (off.seen) {
         if (o.state === 'ready') toast('分析完成。确认任务段的起点后生成视频。');
-        else if (o.state === 'done') toast('三个视频已生成，可以在“结果”里播放。');
+        else if (o.state === 'done') toast(o.result.validation_warning || '视频已生成，可以在“结果”里播放。');
         else if (o.state === 'failed' && o.error) toast(o.error);
       }
       off.state = o.state; off.seen = true;
@@ -552,10 +552,13 @@
       var meta = [v.size ? v.size.join(' × ') : '', v.seconds != null ? v.seconds + ' 秒' : '', (v.bytes / 1048576).toFixed(1) + ' MB'].filter(Boolean).join(' · ');
       return '<li>' + (v.still ? '<img src="' + v.still + '" alt="">' : '') + '<div><span class="name">' + escapeHtml(v.name) + '</span><span class="meta">' + meta + '</span>' +
              '<div class="actions">' + (v.playable ? '<button type="button" class="btn" data-play="' + v.key + '">播放</button>' : '') +
+             (v.key === 'validation' ? '<button type="button" class="btn" id="openValidation">打开文件</button>' : '') +
              '<a class="btn" href="' + v.url + '" download="' + escapeHtml(v.name) + '">保存</a></div></div></li>';
     }).join('');
-    set('outputNote', o.output ? '文件在项目目录 outputs\\' + o.output + ' 文件夹里：' + (r.videos ? '三个视频在 videos 里，其中 web 文件夹里是转成浏览器能播放的版本，原文件没有改动。'
-                                      : '眼动检测结果在 eye 里，标定结果在 mapping 里。') : '');
+    var openValidation = $('openValidation');
+    if (openValidation) openValidation.addEventListener('click', function () { post('/api/offline/open-validation', {}).then(checked); });
+    set('outputNote', r.validation_warning || (o.output ? '文件在项目目录 outputs\\' + o.output + ' 文件夹里：' + (r.videos ? '视频在 videos 文件夹里，web 子目录用于浏览器播放。'
+                                      : '眼动检测结果在 eye 里，标定结果在 mapping 里。') : ''));
   }
   function playVideo(video) {
     var dialog = $('playerDialog'), element = $('playerVideo');
@@ -589,7 +592,7 @@
   $('answerSlides').addEventListener('click', function () { post('/api/offline/answer', { value: 'slides' }).then(checked); });
   $('answerManifest').addEventListener('click', function () { post('/api/offline/answer', { value: $('manifestChoice').value }).then(checked); });
   $('renderVideos').addEventListener('click', function () {
-    post('/api/offline/render', { start: $('gazeStart').value.trim(), end: $('gazeEnd').value.trim() }).then(checked);
+    post('/api/offline/render', { start: $('gazeStart').value.trim(), end: $('gazeEnd').value.trim(), validation: $('renderValidation').checked }).then(checked);
   });
 
   /* ---------- 启动 ---------- */
