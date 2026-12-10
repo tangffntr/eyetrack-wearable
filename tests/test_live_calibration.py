@@ -15,7 +15,7 @@ SCHEDULE = ROOT / 'src' / 'eyetrack' / 'studio' / 'schedule.json'
 
 
 def squeezed(hold=.5, gap=.05, prepare=.3):
-    """The real order and positions, squeezed in time so a test need not wait 21.5 s."""
+    """The real order and positions, squeezed in time so a test need not wait 47 s."""
     schedule = live.load_schedule(SCHEDULE)
     for slide in schedule['slides']:
         first = slide['role'] == 'prepare_not_fit'
@@ -35,13 +35,13 @@ class Streams:
         for slide in schedule['slides']:
             if slide['role'] == 'prepare_not_fit' or slide['target_id'] not in shown: continue
             scene = np.array([slide['x_norm'] * 960, slide['y_norm'] * 540]); eye = self.forward(scene); at = shown[slide['target_id']]
-            count = self.eye_per_target
+            count = self.eye_per_target; opened = (live.WINDOW_S[0] + .02) * 1e6      # from the moment the sample window opens
             for k in range(count):
                 jitter = np.random.default_rng(k).normal(0, .3, 2)
-                self.rows.append({'frame': len(self.rows) + 1, 'host_batch_us': int(at + .45e6 + k / 120 * 1e6), 'status_2d': 'valid',
+                self.rows.append({'frame': len(self.rows) + 1, 'host_batch_us': int(at + opened + k / 120 * 1e6), 'status_2d': 'valid',
                                   'pupil_x_px': float(eye[0] + jitter[0]), 'pupil_y_px': float(eye[1] + jitter[1])})
             for k in range(0 if slide['target_id'] in self.no_looks else self.looks_per_target):
-                self.looks.append({'t_us': int(at + .47e6 + k * .1e6), 'target_valid': True, 'markers': 4, 'target_score': .9,
+                self.looks.append({'t_us': int(at + opened + k * .1e6), 'target_valid': True, 'markers': 4, 'target_score': .9,
                                    'target_scene': [float(scene[0] + k * .1), float(scene[1])], 'nominal_scene': scene.tolist()})
 
     def samples_between(self, start, end):
@@ -60,7 +60,7 @@ def test_points_are_paired_fitted_and_scored_from_known_samples():
     streams = Streams(forward); streams.show(schedule, shown)
     correspondence, window_rows = live.collect(schedule, [{'target_id': k, 'at_us': v} for k, v in shown.items()], streams, streams, [960, 540])
     assert len(correspondence) == 13 and all(r['usable'] for r in correspondence)
-    assert all(r['window_end_us'] - r['window_start_us'] == 650_000 for r in correspondence)
+    assert all(r['window_end_us'] - r['window_start_us'] == 2_200_000 for r in correspondence)       # 3 s shown: from 0.60 s to 2.80 s
     assert [r['segment'] for r in correspondence] == list(range(13)) and len(window_rows) == 13 * 60
     scale = np.array([960., 540.])
     model, selection, candidates, evaluations = fit_and_evaluate(correspondence, window_rows, scale, live.SCOPE)
