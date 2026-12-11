@@ -44,7 +44,8 @@
   });
   function switchView(name) {
     all('.mode').forEach(function (b) { var on = b.getAttribute('data-view') === name; b.classList.toggle('is-on', on); b.setAttribute('aria-pressed', String(on)); });
-    $('view-live').hidden = name !== 'live'; $('view-offline').hidden = name !== 'offline';
+    $('view-live').hidden = name !== 'live'; $('view-offline').hidden = name !== 'offline'; $('view-dashboard').hidden = name !== 'dashboard';
+    if (name === 'dashboard' && window.Dashboard) Dashboard.fetchAndRender($('dashboardRoot'), { api: true });
     syncStreams();
   }
 
@@ -487,7 +488,8 @@
   var PICKED_HINT = $('picked').textContent, JOB_IDLE = $('jobDetail').textContent;
   var checked = function (d) { if (!d.ok) toast(d.error || '没有成功，请再试一次。'); };
   function offlineOptions() {
-    return { cal_mode: $('calMode').value, card_distance_cm: $('cardDistance').value.trim(), breaks: $('breaks').value.trim(), mapping_path: $('mappingPath').value.trim() };
+    return { cal_mode: $('calMode').value, card_distance_cm: $('cardDistance').value.trim(), breaks: $('breaks').value.trim(), mapping_path: $('mappingPath').value.trim(),
+             objects: $('detectObjects').checked };
   }
   function uploadZip(file) {
     if (!file) return;
@@ -564,6 +566,25 @@
              (v.key === 'validation' ? '<button type="button" class="btn" id="openValidation">打开文件</button>' : '') +
              '<a class="btn" href="' + v.url + '" download="' + escapeHtml(v.name) + '">保存</a></div></div></li>';
     }).join('');
+    var metrics = r.metrics, figures = $('metricsFigures');
+    if (metrics) {
+      var items = [['时长', metrics.duration_s, ' 秒'], ['注视', metrics.fixations, ' 次'], ['平均注视时长', metrics.mean_fixation_ms, ' 毫秒'],
+                   ['注视时间占比', metrics.fix_time_share == null ? null : Math.round(metrics.fix_time_share * 100) + '%', ''],
+                   ['扫视', metrics.saccades, ' 次'], ['平均扫视幅度', metrics.mean_saccade_px, ' 像素'],
+                   ['眨眼率（疑似）', metrics.blinks_per_minute, ' 次/分'],
+                   ['注视有效率', metrics.gaze_valid_rate == null ? null : Math.round(metrics.gaze_valid_rate * 100) + '%', ''],
+                   ['瞳孔大小', metrics.pupil_mean_px, ' 像素']];
+      figures.innerHTML = items.map(function (item) {
+        return '<div class="figure"><span class="value">' + (item[1] == null ? '—' : item[1]) + (item[2] ? '<small>' + item[2] + '</small>' : '') +
+               '</span><span class="label">' + item[0] + '</span></div>';
+      }).join('');
+      var range = metrics.range || [];
+      $('metricsNote').textContent = '任务段 ' + range[0] + '–' + range[1] + ' 秒。指标的口径和完整列表在“数据大屏”里；改了任务段再点“生成视频”，指标会按新范围重算。' +
+        (metrics.objects && metrics.objects.count ? ' 检出目标 ' + metrics.objects.count + ' 个，被注视过 ' + metrics.objects.looked + ' 个。' : '');
+    } else {
+      figures.innerHTML = '';
+      $('metricsNote').textContent = '这次分析没有眼动指标（旧的结果）。重新点一次“分析录像”即可。';
+    }
     var openValidation = $('openValidation');
     if (openValidation) openValidation.addEventListener('click', function () { post('/api/offline/open-validation', {}).then(checked); });
     set('outputNote', r.validation_warning || (o.output ? '文件在项目目录 outputs\\' + o.output + ' 文件夹里：' + (r.videos ? '视频在 videos 文件夹里，web 子目录用于浏览器播放。'
@@ -601,8 +622,11 @@
   $('answerSlides').addEventListener('click', function () { post('/api/offline/answer', { value: 'slides' }).then(checked); });
   $('answerManifest').addEventListener('click', function () { post('/api/offline/answer', { value: $('manifestChoice').value }).then(checked); });
   $('renderVideos').addEventListener('click', function () {
-    post('/api/offline/render', { start: $('gazeStart').value.trim(), end: $('gazeEnd').value.trim(), validation: $('renderValidation').checked }).then(checked);
+    post('/api/offline/render', { start: $('gazeStart').value.trim(), end: $('gazeEnd').value.trim(), validation: $('renderValidation').checked,
+                                  objects_video: $('objectVideo').checked }).then(checked);
   });
+  $('openDashboard').addEventListener('click', function () { post('/api/offline/open-dashboard', {}).then(checked); });
+  $('gotoDashboard').addEventListener('click', function () { switchView('dashboard'); });
 
   /* ---------- 启动 ---------- */
   var events = new EventSource('/api/events');

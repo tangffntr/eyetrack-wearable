@@ -1,0 +1,67 @@
+"""The dashboard's data, the standalone page, and the three PNG figures."""
+import numpy as np
+import pytest
+
+from eyetrack import dashboard, metrics
+from eyetrack.metrics import PARAMS, core
+
+
+def plan_rows(seconds=4., centre=(600., 400.)):
+    rows = []
+    steps = int(seconds * 120)
+    for k in range(steps):
+        wobble = np.random.default_rng(k).normal(0, 3)
+        rows.append({'eye_frame': k + 1, 'host_us': 10_000 + int(k / 120 * 1e6), 'pupil_ok': True, 'gaze_ok': True,
+                     'mapping_status': 'mapped_in_support', 'x': centre[0] + wobble, 'y': centre[1] + wobble,
+                     'pupil': 58. + wobble * .1})
+    return rows, [r['host_us'] / 1e6 - 0.01 for r in rows]
+
+
+@pytest.fixture
+def computed():
+    rows, times = plan_rows()
+    params = dict(PARAMS)
+    summary, fixations, saccades, stretches, windows, objects = core(rows, times, (1920., 1080.), params,
+                                                                     {'method_zh': '卡片标定', 'fit_points': 8,
+                                                                      'in_sample': 4., 'cross_validated': 9., 'held_out': None})
+    return rows, times, summary, fixations, saccades, stretches, windows, objects
+
+
+def test_build_carries_everything_the_page_needs(computed):
+    rows, times, summary, fixations, saccades, stretches, windows, objects = computed
+    figures = {'scene': 'data:image/jpeg;base64,AAA', 'heatmap': 'data:image/jpeg;base64,BBB'}
+    data = dashboard.build(summary, fixations, saccades, stretches, windows, rows, times, figures, None, {}, name='demo')
+    assert data['recording'] == 'demo' and data['meta']['param_zh']['radius_px']
+    assert data['headline']['fixations'] >= 1 and data['fixations'][0]['ms'] > 0
+    assert len(data['timeline']['pupil']) == len(data['timeline']['pupil_t'])
+    assert data['windows'] == windows and data['grid'] is not None and data['objects'] is None
+    assert data['images']['scene'].startswith('data:image/jpeg')
+
+
+def test_the_standalone_page_contains_the_data(tmp_path, computed):
+    rows, times, summary, fixations, saccades, stretches, windows, objects = computed
+    data = dashboard.build(summary, fixations, saccades, stretches, windows, rows, times,
+                           {'scene': 'data:image/jpeg;base64,AAA', 'heatmap': 'data:image/jpeg;base64,BBB'}, None, {}, name='demo')
+    dashboard.write_dashboard(tmp_path, data)
+    saved = (tmp_path / 'dashboard.json').read_text(encoding='utf8')
+    assert '"recording": "demo"' in saved
+    page = (tmp_path / '数据大屏.html').read_text(encoding='utf8')
+    assert 'DASHBOARD_DATA' in page and '.dash' in page and 'fetchAndRender' in page and '</html>' in page
+    assert page.index('<style>') < page.index('<script')                       # styles come before the code
+
+
+def test_the_figures_are_written_and_returned(tmp_path, computed):
+    rows, times, summary, fixations, saccades, stretches, windows, objects = computed
+    middle = np.zeros((1080, 1920, 3), np.uint8); middle[:, :, 2] = 40          # a dark reddish scene frame
+    figures = dashboard.write_figures(tmp_path, rows, times, fixations, saccades, stretches, middle, dict(PARAMS))
+    assert figures['scene'].startswith('data:image/jpeg;base64,') and len(figures['heatmap']) > 1000
+    for name in ('落点分布.png', '扫视路径.png', '时间轴.png'):
+        assert (tmp_path / name).stat().st_size > 5000, name
+
+
+def test_a_target_thumbnail_becomes_a_data_url(tmp_path):
+    import cv2
+    image = np.full((40, 60, 3), 90, np.uint8)
+    cv2.imwrite(str(tmp_path / 'thumb_1.jpg'), image)
+    url = dashboard.data_url_image(tmp_path / 'thumb_1.jpg')
+    assert url and url.startswith('data:image/jpeg;base64,')

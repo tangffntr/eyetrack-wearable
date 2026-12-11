@@ -18,3 +18,6 @@ recordings/
 # 根目录下散落的成品视频，和下载来的第三方论文
 /*.mp4
 /s13428-026-03157-z.pdf
+
+# 目标检测的模型文件：AGPL-3.0 的 YOLO11 导出物，10.7 MB，见 models/README.md
+models/*.onnx

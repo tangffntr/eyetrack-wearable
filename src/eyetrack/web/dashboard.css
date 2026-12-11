@@ -1,0 +1,79 @@
+/* 数据大屏：控制台里的第三个视图和独立打开的 数据大屏.html 共用这份样式。 */
+.dash {
+  --dash-bg: #141414; --dash-surface: #1b1b1b; --dash-raise: #262626;
+  --dash-fg: #ececec; --dash-muted: #a6a6a6; --dash-faint: #878787;
+  --dash-line: rgba(255, 255, 255, 0.12);
+  --dash-ok: #7fd39a; --dash-warn: #e9c46a; --dash-bad: #f08a7e; --dash-accent: #ffd166; --dash-blue: #6ea8dc;
+  background: var(--dash-bg); color: var(--dash-fg);
+  font: 400 14px/1.6 "Bahnschrift", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif;
+}
+body.dash-standalone { margin: 0; background: #141414; }
+.dash .wrap { max-width: 1560px; margin: 0 auto; padding: 20px 28px 40px; }
+.dash h2 { font-size: 18px; font-weight: 500; margin: 0; }
+.dash .sub { color: var(--dash-muted); font-size: 12px; }
+.dash .head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 18px; margin-bottom: 8px; }
+.dash .actions { margin-left: auto; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.dash .btn { display: inline-flex; align-items: center; min-height: 32px; padding: 0 14px; border: 1px solid rgba(255,255,255,.3);
+  border-radius: 4px; background: transparent; color: inherit; cursor: pointer; font: inherit; font-weight: 500; }
+.dash .btn:hover { background: var(--dash-raise); }
+.dash .btn:disabled { color: var(--dash-faint); border-color: var(--dash-line); cursor: not-allowed; }
+.dash .btn.primary { background: #f2a63c; border-color: #f2a63c; color: #1a1205; }
+.dash input[type="number"] { width: 90px; height: 32px; padding: 0 8px; background: var(--dash-surface);
+  border: 1px solid rgba(255,255,255,.3); border-radius: 4px; color: inherit; font-variant-numeric: tabular-nums; }
+.dash .figures { display: flex; flex-wrap: wrap; gap: 6px 30px; margin: 10px 0 4px; }
+.dash .figure { display: flex; flex-direction: column; }
+.dash .figure .value { font-size: 26px; font-weight: 500; line-height: 1.25; font-variant-numeric: tabular-nums; }
+.dash .figure .value small { font-size: 13px; font-weight: 400; color: var(--dash-muted); margin-left: 3px; }
+.dash .figure .label { font-size: 12px; color: var(--dash-muted); }
+.dash .grade { font-size: 11px; padding: 0 6px; border-radius: 3px; margin-left: 6px; vertical-align: 4px; }
+.dash .grade.is-ok { color: #14301f; background: var(--dash-ok); }
+.dash .grade.is-mid { color: #332708; background: var(--dash-warn); }
+.dash .grade.is-bad { color: #3a130d; background: var(--dash-bad); }
+.dash .grid3 { display: grid; grid-template-columns: minmax(300px, 1.05fr) minmax(340px, 1.45fr) minmax(230px, .75fr);
+  gap: 18px; margin-top: 14px; }
+.dash .panel { background: var(--dash-surface); border: 1px solid var(--dash-line); border-radius: 4px; padding: 12px; min-width: 0; }
+.dash .panel h3 { font-size: 14px; font-weight: 500; margin: 0 0 8px; display: flex; align-items: center; gap: 8px; }
+.dash .panel h3 .note { font-weight: 400; color: var(--dash-muted); font-size: 12px; }
+.dash .map { position: relative; }
+.dash .map img { display: block; width: 100%; border-radius: 3px; }
+.dash .map svg { position: absolute; left: 0; top: 0; width: 100%; height: 100%; cursor: pointer; }
+.dash .map .seg { display: inline-flex; border: 1px solid var(--dash-line); border-radius: 4px; overflow: hidden; margin-left: auto; }
+.dash .map .seg button { border: 0; background: transparent; color: var(--dash-muted); padding: 2px 10px; cursor: pointer; font: inherit; font-size: 12px; }
+.dash .map .seg button.is-on { background: var(--dash-fg); color: #141414; }
+.dash svg text { font: 11px/1.2 "Bahnschrift", "Microsoft YaHei UI", sans-serif; }
+.dash .timeline svg { display: block; width: 100%; height: auto; }
+.dash .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 6px; font-size: 12px; color: var(--dash-muted); }
+.dash .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; }
+.dash .ministack { display: grid; gap: 12px; }
+.dash .ministack h4 { font-size: 12px; font-weight: 500; color: var(--dash-muted); margin: 0 0 2px; }
+.dash .ninety { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; }
+.dash .ninety span { background: var(--dash-raise); border-radius: 3px; padding: 8px 4px; text-align: center;
+  font-size: 12px; font-variant-numeric: tabular-nums; }
+.dash .row { display: flex; flex-wrap: wrap; gap: 6px 24px; margin-top: 14px; }
+.dash table { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 6px; }
+.dash th, .dash td { padding: 5px 8px; text-align: left; border-bottom: 1px solid var(--dash-line); white-space: nowrap; }
+.dash th { color: var(--dash-muted); font-weight: 400; cursor: pointer; }
+.dash th.num, .dash td.num { text-align: right; font-variant-numeric: tabular-nums; }
+.dash tr.is-selected td { background: rgba(255, 209, 102, .18); }
+.dash .thumb { width: 44px; height: 44px; object-fit: cover; border-radius: 3px; display: block; background: #000; }
+.dash .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.dash .chip { background: var(--dash-raise); border-radius: 10px; padding: 1px 10px; font-size: 12px; }
+.dash .band { width: 100%; height: 14px; border-radius: 3px; background: var(--dash-raise); position: relative; overflow: hidden; }
+.dash .band i { position: absolute; top: 0; bottom: 0; background: var(--dash-accent); }
+.dash .selected-info { min-height: 20px; font-size: 12px; color: var(--dash-accent); margin-top: 6px; font-variant-numeric: tabular-nums; }
+.dash details { margin-top: 14px; border-top: 1px solid var(--dash-line); padding-top: 8px; }
+.dash summary { cursor: pointer; color: var(--dash-muted); font-size: 12px; }
+.dash .status { font-size: 12px; color: var(--dash-muted); min-width: 100%; }
+.dash .scrollbox { max-height: 320px; overflow: auto; }
+.dash .empty { color: var(--dash-muted); padding: 18px 0; text-align: center; }
+
+@media print {
+  body.dash-standalone, .dash { background: #fff; color: #111; }
+  .dash .wrap { max-width: none; padding: 0; }
+  .dash .actions, .dash .map .seg { display: none !important; }
+  .dash .panel { border-color: #ccc; background: #fff; break-inside: avoid; }
+  .dash .grid3 { grid-template-columns: 1fr 1fr 1fr; }
+  .dash .figure .value, .dash h2, .dash .sub, .dash .figure .label, .dash td, .dash th { color: #111; }
+  .dash .sub, .dash .figure .label, .dash th { color: #444; }
+}
+@media (max-width: 1100px) { .dash .grid3 { grid-template-columns: 1fr; } }

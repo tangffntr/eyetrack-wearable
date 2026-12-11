@@ -163,7 +163,7 @@ def test_recording_in_four_videos_out_with_the_questions_on_the_way(project):
     job.answer(str(right / 'target_manifest.json'))
     state = wait(job)
     assert state['state'] == 'ready', state['error']
-    assert state['method'] == 'slides' and state['stages'] == [1, 1, 1, None] and state['manifest'] == 'calibration/right'
+    assert state['method'] == 'slides' and state['stages'] == [1, 1, 1, 1, 1, None] and state['manifest'] == 'calibration/right'
     calibration = state['result']['calibration']
     assert calibration['method_zh'] == '幻灯片标定' and calibration['fit_points'] == 9 and calibration['held_out'] is not None
     assert calibration['in_sample'] < 15 and calibration['cross_validated'] < 20 and calibration['held_out'] < 20, calibration

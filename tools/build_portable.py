@@ -271,7 +271,7 @@ def copy_vc_runtime(runtime):
     return copied, sorted(windows, key=str.lower)
 
 
-def license_notes(folder, wanted, version, vc_files, python):
+def license_notes(folder, wanted, version, vc_files, python, model=None):
     """The license texts as the packages ship them, and the list of everything that was copied in."""
     folder.mkdir()
     shutil.copy2(python, folder / 'Python-LICENSE.txt')
@@ -284,6 +284,12 @@ def license_notes(folder, wanted, version, vc_files, python):
         for path in texts:
             (where / path.relative_to(base)).parent.mkdir(parents=True, exist_ok=True); shutil.copy2(path, where / path.relative_to(base))
         rows.append(f'| {distribution.name} | {distribution.version} | {distribution.license or "（发行包里没有写）"} | {where.name if texts else "没有随包提供"} |')
+    model_note = ''
+    if model is not None:
+        import hashlib
+        sha = hashlib.sha256(model.read_bytes()).hexdigest()
+        model_note = (f'| YOLO11n 检测模型（models\\yolo11n.onnx，Ultralytics 官方权重 yolo11n.pt 导出，SHA-256 前 16 位 {sha[:16]}） | — |'
+                      ' **AGPL-3.0**（权重与导出物都按 AGPL-3.0 提供） | 详见 models\\README.md |')
     lines = ['# 第三方软件许可', '',
              '分发包 `eyetrack-portable` 里带着下面这些软件，都是从打包电脑上的运行环境原样复制的。许可证原文在各自的子文件夹里。',
              '程序自己的代码在 `src\\`，不在此列。', '',
@@ -294,11 +300,14 @@ def license_notes(folder, wanted, version, vc_files, python):
              '| ffmpeg（imageio-ffmpeg 自带的 ffmpeg-win-x86_64-v7.1.exe，gyan.dev 的 essentials 构建） | 7.1 | GPL 第 3 版。imageio-ffmpeg 自身是 BSD-2 许可，原文在 imageio_ffmpeg-0.6.0 里；'
              ' ffmpeg 的许可见 https://ffmpeg.org/legal.html，构建来源 https://www.gyan.dev/ffmpeg/builds/ | 没有随包提供 |',
              '| OpenCV 4.6（pupil-detectors 自带的 opencv_world460，在 pupil_detectors.libs 里） | 4.6.0 | Apache 2.0；原文同 opencv_python-4.10.0.84 里的 LICENSE.txt | 见 opencv_python-4.10.0.84 |',
+             *([model_note] if model_note else []),
              '', '## 分发前请看', '',
-             '一般只在本单位内部的电脑上安装使用、不向单位以外提供，不算对外分发。要给外面的人之前，下面两项需要先确认。', '',
+             '一般只在本单位内部的电脑上安装使用、不向单位以外提供，不算对外分发。要给外面的人之前，下面各项需要先确认。', '',
              '- **ffmpeg** 是 GPL 第 3 版。对外分发要遵守 GPL，包括提供取得 ffmpeg 源码的方式。',
              '- **pye3d** 的许可证文件写的是 “All Rights Reserved”，元数据里同时标着 MIT 和专有软件，对外分发前要向 Pupil Labs 确认条款。',
-             '- **pupil-detectors** 的元数据写的是 MIT，发行包里没有附许可证原文。', '']
+             '- **pupil-detectors** 的元数据写的是 MIT，发行包里没有附许可证原文。',
+             ('- **YOLO11n 检测模型**是 AGPL-3.0（Ultralytics）。包里有它，等于对外提供了一份 AGPL 作品：要遵守 AGPL，包括提供对应源码（含本程序），'
+              '或者向 Ultralytics 购买商业授权。也可以不带模型发包（包里 models 文件夹只有 README），由使用者自己导出。') if model is not None else '', '']
     (folder / '清单.md').write_text('\n'.join(lines), encoding='utf8')
 
 
@@ -346,6 +355,12 @@ def build(output, with_tests, keep):
     shutil.copytree(ROOT / 'src' / 'eyetrack', staging / 'src' / 'eyetrack', ignore=ignore)
     for name in ('configs', 'calibration'):
         shutil.copytree(ROOT / name, staging / name, ignore=ignore)
+    (staging / 'models').mkdir()
+    shutil.copy2(ROOT / 'models' / 'README.md', staging / 'models' / 'README.md')
+    copied_model = None
+    if (ROOT / 'models' / 'yolo11n.onnx').is_file():
+        shutil.copy2(ROOT / 'models' / 'yolo11n.onnx', staging / 'models' / 'yolo11n.onnx')
+        copied_model = staging / 'models' / 'yolo11n.onnx'
     (staging / 'scripts').mkdir()
     for script in sorted((ROOT / 'scripts').glob('*.py')):
         if script.name not in SKIP_SCRIPTS: shutil.copy2(script, staging / 'scripts' / script.name)
@@ -363,7 +378,7 @@ def build(output, with_tests, keep):
     vc_files, windows = copy_vc_runtime(runtime)
     print('C++ runtime copied:', ', '.join(path.name for path in vc_files), flush=True)
     print('expected from Windows:', ', '.join(windows), flush=True)
-    license_notes(staging / '第三方软件许可', wanted, version, vc_files, runtime / 'LICENSE.txt')
+    license_notes(staging / '第三方软件许可', wanted, version, vc_files, runtime / 'LICENSE.txt', copied_model)
 
     # Compiled beforehand, and checked by content, so that nothing is compiled on the other computer and the result
     # does not depend on the file dates surviving the way the zip is unpacked.

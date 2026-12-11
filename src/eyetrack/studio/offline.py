@@ -24,18 +24,23 @@ import cv2
 import numpy as np
 
 from ..parallel import worker_count
+from .. import objects as objects_module
 
 REQUIRED = ('eye.mjpeg', 'eye-frames.csv', 'environment.mjpeg', 'environment-frames.csv')
 SAMPLE_FRAMES = 60          # scene frames looked at to tell a card calibration from a slide calibration
 MIN_HITS = 3                # hits in the sample below which a kind of calibration counts as absent
 TASK_PAD_S = .5             # the task segment is taken to start this long after the last calibration hold
-STAGES = ('识别标定方式', '眼动检测', '标定', '生成视频')
+STAGES = ('识别标定方式', '眼动检测', '标定', '目标检测', '指标分析', '生成视频')
+STAGE_OBJECTS, STAGE_METRICS, STAGE_VIDEOS = 3, 4, 5
 PROCESSED = re.compile(r'Processed (\d+)/(\d+) frames')
 COUNTED = re.compile(r'(\d+) / (\d+)$')
 RENDERED = re.compile(r'progress (pupil|model|gaze) (\d+) (\d+)')
+OBJECT_PROGRESS = re.compile(r'progress objects (\d+) (\d+)')
+OBJECT_VIDEO_PROGRESS = re.compile(r'progress objects-video (\d+) (\d+)')
 VALIDATION_VIDEO = '04_标定验证叠加视频.mp4'
+OBJECT_VIDEO = '05_目标标注视频.mp4'
 VIDEOS = {'pupil': '01_二维瞳孔椭圆.mp4', 'model': '02_三维眼模型.mp4', 'gaze': '03_场景注视叠加.mp4',
-          'validation': VALIDATION_VIDEO}
+          'validation': VALIDATION_VIDEO, 'objects': OBJECT_VIDEO}
 METHOD_ZH = {'card': '卡片标定', 'slides': '幻灯片标定', 'mapping': '已有的标定文件'}
 CONFIG = 'configs/eye_experiment.json'
 ONE_PHASE = 'one phase'     # how the card calibration's report says that every dwell was fitted
@@ -132,9 +137,10 @@ class OfflineJob:
 
     def reset(self):
         self.state = 'idle'; self.recording = self.source = self.output = self.eye_run = self.mapping = self.recovery = None
-        self.progress = [None] * 4; self.lines = []; self.needs = None; self.result = self.error = self.detail = None
+        self.progress = [None] * 6; self.lines = []; self.needs = None; self.result = self.error = self.detail = None
         self.method = None; self.manifest = None; self.manifest_rejected = None; self.options = {}; self.probe = None; self.range = [None, None]
-        self.texts = [None] * 4; self.failure = None
+        self.texts = [None] * 6; self.failure = None
+        self.metrics_range = None                                   # which task segment the metrics were computed for
         self.eyes_done = threading.Event(); self.eyes_done.set()      # closed again while the pupils are being found
         self.halt = threading.Event()                                  # set when the eye samples failed: the step beside it stops
 
@@ -217,7 +223,9 @@ class OfflineJob:
         if self.recording is None: raise JobError('请先选择录像。')
         options = dict(options or {})
         mode, mapping = str(options.get('cal_mode') or 'auto'), str(options.get('mapping_path') or '').strip()
-        changed = mode != str(self.options.get('cal_mode') or 'auto') or mapping != str(self.options.get('mapping_path') or '').strip()
+        objects_on = 'objects' not in options or options['objects'] is not False
+        changed = mode != str(self.options.get('cal_mode') or 'auto') or mapping != str(self.options.get('mapping_path') or '').strip() \
+            or objects_on != ('objects' not in self.options or self.options['objects'] is not False)
         if self.needs is None or changed:                           # a fresh run (another way of calibration chosen): a fresh output folder
             recording, source = self.recording, self.source; self.reset(); self._set(recording=recording, source=source)
         else:
@@ -239,8 +247,8 @@ class OfflineJob:
             self._set(manifest=Path(value), manifest_rejected=None)
         self.analyze({'cal_mode': value} if kind == 'calibration_mode' else None)     # the same way as before: go on, nothing is done again
 
-    def render(self, start, end, validation=True):
-        """Render the existing outputs, with optional full-recording calibration validation."""
+    def render(self, start, end, validation=True, objects_video=True):
+        """Render the existing outputs, with optional calibration validation and object annotation."""
         if self.state not in ('ready', 'done'): raise JobError('先完成分析，再生成视频。')
         if self.busy(): raise JobError('正在处理，请稍等。')
         try: start = float(start)
@@ -249,7 +257,8 @@ class OfflineJob:
         duration = (self.result or {}).get('duration_s')
         if start < 0 or (duration is not None and start >= duration): raise JobError(f'起点要在 0 到 {duration:g} 秒之间。')
         if end is not None and (end <= start or (duration is not None and end > duration)): raise JobError(f'终点要大于起点，且不超过 {duration:g} 秒。')
-        self._set(range=[start, end], state='rendering', error=None, needs=None, include_validation=validation); self.progress[3] = 0.
+        self._set(range=[start, end], state='rendering', error=None, needs=None, include_validation=validation,
+                  include_objects_video=objects_video); self.progress[STAGE_VIDEOS] = 0.
         self.cancelled = False; self._start(self._render)
 
     def cancel(self):
@@ -331,7 +340,7 @@ class OfflineJob:
             if self.output is None or not (self.output / 'session.json').is_file(): self._prepare()
             if self.method is None: self._choose_method()
             if self.needs: return
-            self._set(state='working', texts=[None] * 4, failure=None); self.eyes_done.clear(); self.halt.clear()
+            self._set(state='working', texts=[None] * 6, failure=None); self.eyes_done.clear(); self.halt.clear()
             if self.progress[1] == 1: self.eyes_done.set()
             # Looking for the card, or for the targets on the screen, needs no eye sample: with processors to
             # spare, that step goes while the pupils are found, each with a command of its own, and the fit
@@ -355,9 +364,63 @@ class OfflineJob:
                 self._set(state='needs_choice'); return             # a question that waited for the eye samples
             if self.cancelled: raise JobError('已取消。')
             self._set(state='working'); self._result()
-            self._set(state='ready', detail='分析完成。确认任务段的起点后点“生成视频”。'); self.note('分析完成')
+            if self.progress[STAGE_OBJECTS] != 1: self._objects()
+            if self.cancelled: raise JobError('已取消。')
+            if self.progress[STAGE_METRICS] != 1:
+                self._metrics()
+                self._attach_metrics()
+            self._set(state='ready', detail='分析完成。打开“数据大屏”看指标，或确认任务段的起点后点“生成视频”。'); self.note('分析完成')
         except JobError as error: self._fail(str(error))
         except Exception as error: self._fail(f'处理出错：{type(error).__name__}: {error}')
+
+    def _objects(self):
+        """Stage 4: the objects in the scene (turned off, or skipped when the model is not there)."""
+        self._stage(STAGE_OBJECTS, 0., '目标检测…')
+        if self.options.get('objects') is False:
+            self._stage(STAGE_OBJECTS, 1., None); self.note('没有勾选“识别画面里的目标”，跳过目标检测。'); return
+        model = self.root / 'models' / objects_module.MODEL_NAME
+        if not model.is_file():
+            self._stage(STAGE_OBJECTS, 1., None)
+            self.note(f'没有找到检测模型 models\\{objects_module.MODEL_NAME}（见 models\\README.md），跳过目标检测，指标照常。'); return
+        if (self.output / 'objects' / 'detections_summary.json').is_file():
+            self._stage(STAGE_OBJECTS, 1., None); self.note('目标检测已经有结果，不重跑。'); return
+        def parsed(line):
+            m = OBJECT_PROGRESS.match(line)
+            if m: self._stage(STAGE_OBJECTS, int(m[1]) / max(1, int(m[2])), f'目标检测：{int(m[1]) * 100 // max(1, int(m[2]))}%')
+        for _ in self._run(['-m', 'eyetrack.objects', 'detect', '--recording', str(self.recording), '--output', str(self.output / 'objects')], (parsed,)): pass
+        self._stage(STAGE_OBJECTS, 1., None)
+
+    def _metrics(self, start=None, end=None):
+        """Stage 5: the eye-movement metrics of the task segment (re-run when the segment changes)."""
+        mapping = self.mapping / 'mapping.json'
+        if not mapping.is_file(): raise JobError('标定没有完成，算不了眼动指标。')
+        self._stage(STAGE_METRICS, 0., '计算眼动指标…')
+        arguments = ['-m', 'eyetrack.metrics', '--recording', str(self.recording), '--eye-results', str(self.eye_run),
+                     '--mapping', str(mapping), '--output', str(self.output / 'metrics')]
+        if start is not None: arguments += ['--start', f'{start:g}']
+        if end is not None: arguments += ['--end', f'{end:g}']
+        if (self.output / 'objects' / 'detections.jsonl').is_file(): arguments += ['--objects', str(self.output / 'objects')]
+        for _ in self._run(arguments): pass
+        self.metrics_range = [start, end]
+        self._stage(STAGE_METRICS, 1., None)
+
+    def _attach_metrics(self):
+        """Put the headline numbers of the metrics into the job's result, for the page."""
+        path = self.output / 'metrics' / 'summary.json'
+        if not path.is_file(): return
+        summary = json.loads(path.read_text(encoding='utf8'))
+        quality = summary.get('quality') or {}
+        headline = {'range': summary.get('range_s'), 'duration_s': summary.get('duration_s'),
+                    'fixations': (summary.get('fixations') or {}).get('count'),
+                    'mean_fixation_ms': (summary.get('fixations') or {}).get('mean_ms'),
+                    'fix_time_share': (summary.get('fixations') or {}).get('time_share'),
+                    'saccades': (summary.get('saccades') or {}).get('count'),
+                    'mean_saccade_px': (summary.get('saccades') or {}).get('mean_amplitude_px'),
+                    'blinks_per_minute': (summary.get('blinks') or {}).get('per_minute'),
+                    'gaze_valid_rate': quality.get('gaze_valid_rate'), 'support_share': quality.get('support_share'),
+                    'levels': quality.get('levels'), 'pupil_mean_px': (summary.get('pupil') or {}).get('mean_px'),
+                    'objects': summary.get('objects')}
+        self._set(result=dict(self.result, metrics=headline, metrics_range=self.metrics_range))
 
     def _beside(self):
         """The calibration step while the eye samples are found, in a thread of its own."""
@@ -521,14 +584,14 @@ class OfflineJob:
         try:
             videos = self.output / 'videos'
             if videos.exists(): shutil.rmtree(videos)                 # rendering again replaces the earlier set
-            self._stage(3, 0., '生成三个视频…')
+            self._stage(STAGE_VIDEOS, 0., '生成三个视频…')
             parts = {}
             def parsed(line):
                 m = RENDERED.match(line)
                 if m:
                     # The three videos are made at the same time: how far the stage is, is the mean of how far each of them is.
                     parts[m[1]] = min(1., int(m[2]) / max(int(m[3]), 1))
-                    self._stage(3, (.72 if self.include_validation else .96) * sum(parts.get(kind, 0.) for kind in order) / len(order),
+                    self._stage(STAGE_VIDEOS, .6 * sum(parts.get(kind, 0.) for kind in order) / len(order),
                                 '三个视频的进度：' + '、'.join(f'{names[kind]} {int(parts.get(kind, 0.) * 100)}%' for kind in order))
             arguments = ['-m', 'eyetrack.presentation', '--recording', str(self.recording), '--eye-results', str(self.eye_run),
                          '--mapping', str(self.mapping / 'mapping.json'), '--output', str(videos), '--progress']
@@ -542,13 +605,40 @@ class OfflineJob:
                     if self.cancelled or self.halt.is_set(): raise
                     validation_warning = f'标定验证叠加视频未生成：{error}'
                     self.note(validation_warning)
-            self._stage(3, .98, '转成浏览器能播放的格式…'); self._transcode(videos)
+            object_warning = None
+            if getattr(self, 'include_objects_video', True) and (self.output / 'objects' / 'detections.jsonl').is_file():
+                try: self._render_object_video(videos)
+                except JobError as error:
+                    if self.cancelled or self.halt.is_set(): raise
+                    object_warning = f'目标标注视频未生成：{error}'
+                    self.note(object_warning)
+            self._stage(STAGE_VIDEOS, .96, '转成浏览器能播放的格式…'); self._transcode(videos)
             outputs = self._videos(videos)
             self._set(result=dict(self.result, gaze_start=start, gaze_end=end, videos=outputs,
-                                  validation_warning=validation_warning), state='done')
-            self._stage(3, 1., None); self._set(detail=f'{len(outputs)} 个视频已生成。')
+                                  validation_warning=validation_warning, object_warning=object_warning), state='done')
+            # 任务段变了的话，指标按新的范围重算一遍（几秒钟），页面上看到的数字跟着视频走
+            if self.metrics_range != [start, end] and (self.output / 'metrics' / 'summary.json').is_file():
+                self._stage(STAGE_VIDEOS, .98, '按新的任务段重算眼动指标…')
+                self._metrics(start, end)
+                self._attach_metrics()
+                self.note(f'指标已按任务段 {start:g}–{"结尾" if end is None else f"{end:g}"} 秒重算。')
+            self._stage(STAGE_VIDEOS, 1., None); self._set(detail=f'{len(outputs)} 个视频已生成。')
         except JobError as error: self._fail(str(error))
         except Exception as error: self._fail(f'生成视频时出错：{type(error).__name__}: {error}')
+
+    def _render_object_video(self, videos):
+        """The detections and the gaze point over the whole recording, for checking the detector."""
+        details = videos / 'objects'
+        self._stage(STAGE_VIDEOS, .8, '目标标注视频 0%')
+        def parsed(line):
+            m = OBJECT_VIDEO_PROGRESS.match(line)
+            if m:
+                fraction = int(m[1]) / max(1, int(m[2]))
+                self._stage(STAGE_VIDEOS, .8 + .16 * fraction, f'目标标注视频 {int(fraction * 100)}%')
+        for _ in self._run(['-m', 'eyetrack.objects', 'video', '--recording', str(self.recording), '--eye-results', str(self.eye_run),
+                            '--mapping', str(self.mapping / 'mapping.json'), '--detections', str(self.output / 'objects'),
+                            '--output', str(details)], (parsed,)): pass
+        (details / OBJECT_VIDEO).replace(videos / OBJECT_VIDEO)
 
     def _render_validation(self, videos):
         if self.method not in ('slides', 'card'):
@@ -557,12 +647,12 @@ class OfflineJob:
         if not (self.recovery / target_file).is_file():
             raise JobError('本次录像缺少标定目标检测结果。')
         details = videos / 'validation'
-        self._stage(3, .72, '标定验证叠加视频 0%')
+        self._stage(STAGE_VIDEOS, .6, '标定验证叠加视频 0%')
         def parsed(line):
             match = re.fullmatch(r'progress validation (\d+) (\d+)', line)
             if match:
                 fraction = int(match[1]) / int(match[2])
-                self._stage(3, .72 + .24 * fraction, f'标定验证叠加视频 {int(fraction * 100)}%')
+                self._stage(STAGE_VIDEOS, .6 + .2 * fraction, f'标定验证叠加视频 {int(fraction * 100)}%')
         arguments = ['-m', 'eyetrack.apply_calibration', '--validation-method', self.method,
                      '--recording', str(self.recording), '--eye-results', str(self.eye_run),
                      '--mapping', str(self.mapping / 'mapping.json'), '--recovery', str(self.recovery),
@@ -577,6 +667,29 @@ class OfflineJob:
             if not path.is_file(): raise JobError('找不到标定验证视频。')
         try: os.startfile(str(path))
         except (OSError, AttributeError) as error: raise JobError(f'无法打开视频：{error}') from None
+
+    def open_dashboard(self):
+        """The standalone dashboard page (metrics/数据大屏.html) in the system browser."""
+        with self.lock:
+            path = self.output / 'metrics' / '数据大屏.html' if self.output else None
+            if not path or not path.is_file(): raise JobError('还没有眼动指标：先点“分析录像”。')
+        try: os.startfile(str(path))
+        except (OSError, AttributeError) as error: raise JobError(f'无法打开数据大屏：{error}') from None
+
+    def recalculate(self, start, end):
+        """Recompute the metrics for another task segment, on the caller's thread (a few seconds)."""
+        if self.busy(): raise JobError('正在处理，请稍等。')
+        if not self.recording: raise JobError('请先选择录像并分析。')
+        if not (self.mapping / 'mapping.json').is_file(): raise JobError('先完成分析，才有指标可重算。')
+        try: start = float(start)
+        except (TypeError, ValueError): raise JobError('起点要填秒数。') from None
+        end = None if end in (None, '') else float(end)
+        duration = (self.result or {}).get('duration_s')
+        if start < 0 or (duration is not None and start >= duration): raise JobError(f'起点要在 0 到 {duration:g} 秒之间。')
+        if end is not None and (end <= start or (duration is not None and end > duration)): raise JobError(f'终点要大于起点，且不超过 {duration:g} 秒。')
+        self._metrics(start, end)
+        self._attach_metrics()
+        return {'ok': True}
 
     def _transcode(self, videos):
         """H.264 copies of the three videos in ``videos/web``, so the page can play them; the originals stay.
@@ -614,6 +727,9 @@ class OfflineJob:
         validation_summary = videos / 'validation' / 'overlay_summary.json'
         if validation_summary.is_file():
             summary['validation'] = json.loads(validation_summary.read_text(encoding='utf8'))
+        object_summary = videos / 'objects' / 'object_video_summary.json'
+        if object_summary.is_file():
+            summary['objects'] = json.loads(object_summary.read_text(encoding='utf8'))
         out = []
         for key, name in VIDEOS.items():
             path = videos / name
@@ -626,6 +742,7 @@ class OfflineJob:
         return out
 
     def _stills(self, videos, key):
+        if key == 'objects': return sorted((videos / 'objects').glob('preview_objects_*s.jpg'))
         return sorted((videos / 'validation').glob('preview_*s.jpg') if key == 'validation'
                       else videos.glob(f'preview_{key}_*.jpg'))
 

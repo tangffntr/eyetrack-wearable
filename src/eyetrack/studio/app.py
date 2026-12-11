@@ -406,6 +406,10 @@ def make_handler(studio):
                     hub = self._hub(path[8:])
                     return self._video(hub) if hub else self._send(404, {'ok': False, 'error': 'capture is not running'})
                 if path == '/api/live/calibrations': return self._send(200, live.saved_calibrations(studio.root / 'outputs'))
+                if path == '/api/offline/dashboard':
+                    path_metrics = studio.offline.output / 'metrics' / 'dashboard.json' if studio.offline.output else None
+                    if not path_metrics or not path_metrics.is_file(): return self._send(404, {'ok': False, 'error': '还没有眼动指标。先在“离线处理”里分析一段录像。'})
+                    return self._file(path_metrics)
                 if path.startswith('/api/offline/video/'):
                     files = studio.offline.paths(unquote(path[len('/api/offline/video/'):]))
                     if not files: return self._send(404, {'ok': False, 'error': 'not found'})
@@ -456,12 +460,20 @@ def make_handler(studio):
             if path == '/api/offline/analyze': studio.offline.analyze(body.get('options')); return {'ok': True}
             if path == '/api/offline/answer': studio.offline.answer(body.get('value')); return {'ok': True}
             if path == '/api/offline/render':
-                studio.offline.render(body.get('start'), body.get('end'), body.get('validation') is not False)
+                studio.offline.render(body.get('start'), body.get('end'), body.get('validation') is not False,
+                                      body.get('objects_video') is not False)
                 return {'ok': True}
             if path == '/api/offline/open-validation':
                 if self.headers.get('Sec-Fetch-Site') not in (None, 'same-origin'):
                     raise ValueError('请从当前控制台打开视频。')
                 studio.offline.open_validation()
+                return {'ok': True}
+            if path == '/api/offline/recalc':
+                return studio.offline.recalculate(body.get('start'), body.get('end'))
+            if path == '/api/offline/open-dashboard':
+                if self.headers.get('Sec-Fetch-Site') not in (None, 'same-origin'):
+                    raise ValueError('请从当前控制台打开数据大屏。')
+                studio.offline.open_dashboard()
                 return {'ok': True}
             if path == '/api/offline/cancel': studio.offline.cancel(); return {'ok': True}
             return {'ok': False, 'error': 'not found'}

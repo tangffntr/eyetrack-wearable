@@ -5,6 +5,7 @@
 <title>穿戴式眼动 · 控制台</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="data:,">
+<link rel="stylesheet" href="dashboard.css">
 <style>
 :root {
   --bg: #141414; --surface: #1b1b1b; --raise: #262626; --screen: #000000;
@@ -251,6 +252,7 @@ body.theatre-open .toast { z-index: 200; }
   <nav class="modes" aria-label="功能">
     <button type="button" class="mode is-on" data-view="live" aria-pressed="true">现场实时预览</button>
     <button type="button" class="mode" data-view="offline" aria-pressed="false">离线处理</button>
+    <button type="button" class="mode" data-view="dashboard" aria-pressed="false">数据大屏</button>
   </nav>
   <div class="conn" id="conn" role="status"><span class="dot"></span><span id="connText">正在连接</span></div>
 </header>
@@ -381,9 +383,11 @@ body.theatre-open .toast { z-index: 200; }
           <div class="field"><label for="calMode">标定方式</label>
             <select id="calMode"><option value="auto">自动识别</option><option value="card">卡片标定</option><option value="slides">幻灯片标定</option></select></div>
           <div class="field"><label for="cardDistance">卡片距离（厘米）</label><input type="number" id="cardDistance" placeholder="可选，例如 55"></div>
+          <label class="switch"><input type="checkbox" id="detectObjects" checked>识别画面里的目标</label>
           <button type="button" class="btn primary" id="analyze" disabled>分析录像</button>
           <button type="button" class="btn quiet" id="cancelJob" hidden>取消</button>
         </div>
+        <p class="note">分析完成后自动计算眼动指标，可在顶栏的“数据大屏”里查看。识别目标需要 models 文件夹里有检测模型（见 models\README.md），没有时这一步跳过，其余照常。</p>
         <details id="advancedOptions">
           <summary>高级选项</summary>
           <div class="row">
@@ -410,9 +414,11 @@ body.theatre-open .toast { z-index: 200; }
           <div class="stage"><div class="stage-track"><i></i></div><div class="stage-name"><span>识别标定方式</span><b>—</b></div></div>
           <div class="stage"><div class="stage-track"><i></i></div><div class="stage-name"><span>眼动检测</span><b>—</b></div></div>
           <div class="stage"><div class="stage-track"><i></i></div><div class="stage-name"><span>标定</span><b>—</b></div></div>
+          <div class="stage"><div class="stage-track"><i></i></div><div class="stage-name"><span>目标检测</span><b>—</b></div></div>
+          <div class="stage"><div class="stage-track"><i></i></div><div class="stage-name"><span>指标分析</span><b>—</b></div></div>
           <div class="stage"><div class="stage-track"><i></i></div><div class="stage-name"><span>生成视频</span><b>—</b></div></div>
         </div>
-        <p class="note" id="jobDetail">选择录像后点“分析录像”。视频在最后一步生成，耗时和录像长度成正比。</p>
+        <p class="note" id="jobDetail">选择录像后点“分析录像”。指标在分析最后一步算好；视频要再点“生成视频”。</p>
       </section>
       <section aria-labelledby="offRange">
         <h3 id="offRange"><span class="stepno">3</span>任务段</h3>
@@ -422,8 +428,9 @@ body.theatre-open .toast { z-index: 200; }
           <button type="button" class="btn primary" id="renderVideos" disabled>生成视频</button>
         </div>
         <label class="switch"><input type="checkbox" id="renderValidation" checked>生成标定验证叠加视频</label>
-        <p class="note">第四个视频保留整段录像，便于查看目标和注视点。</p>
-        <p class="note">分析后会填入建议的起点：最后一个标定停留段结束后 0.5 秒。第三个视频取这一段。</p>
+        <label class="switch"><input type="checkbox" id="objectVideo" checked>生成目标标注视频</label>
+        <p class="note">第四个视频保留整段录像，便于查看目标和注视点；第五个视频把检出框和注视点画在一起，用来核对目标识别。</p>
+        <p class="note">分析后会填入建议的起点：最后一个标定停留段结束后 0.5 秒。第三个视频取这一段；改了范围再生成视频，指标也按新范围重算。</p>
       </section>
     </div>
     <div class="result">
@@ -438,6 +445,13 @@ body.theatre-open .toast { z-index: 200; }
             <div class="figure"><span class="value" id="accHeld">—</span><span class="label">独立检验点误差 中位数</span></div>
           </div>
           <p class="note" id="accuracyNote"></p>
+          <h3>眼动指标<span class="stepno">任务段</span></h3>
+          <div class="figures" id="metricsFigures"></div>
+          <p class="note" id="metricsNote"></p>
+          <div class="row">
+            <button type="button" class="btn" id="openDashboard">打开数据大屏</button>
+            <button type="button" class="btn quiet" id="gotoDashboard">在本页查看</button>
+          </div>
           <ul class="videos" id="videos"></ul>
           <p class="note" id="outputNote"></p>
         </div>
@@ -448,6 +462,11 @@ body.theatre-open .toast { z-index: 200; }
       </details>
     </div>
   </section>
+
+  <section class="view" id="view-dashboard" hidden aria-labelledby="dashboardTitle">
+    <h2 class="sr-only" id="dashboardTitle">数据大屏</h2>
+    <div id="dashboardRoot"><p class="muted" style="padding:32px">分析完成后，这里显示这次录像的眼动指标大屏。</p></div>
+  </section>
 </main>
 <dialog class="player" id="playerDialog" aria-labelledby="playerTitle">
   <div class="player-bar"><span id="playerTitle"></span><button type="button" class="btn quiet" id="playerClose">关闭</button></div>
@@ -456,6 +475,7 @@ body.theatre-open .toast { z-index: 200; }
 <div class="toast" id="toast" role="status" hidden></div>
 <script src="bubble.js"></script>
 <script src="targets.js"></script>
+<script src="dashboard.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
