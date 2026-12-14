@@ -25,6 +25,7 @@ import numpy as np
 
 from ..parallel import worker_count
 from .. import objects as objects_module
+from ..workbook import NAME as WORKBOOK_NAME
 
 REQUIRED = ('eye.mjpeg', 'eye-frames.csv', 'environment.mjpeg', 'environment-frames.csv')
 SAMPLE_FRAMES = 60          # scene frames looked at to tell a card calibration from a slide calibration
@@ -38,7 +39,7 @@ RENDERED = re.compile(r'progress (pupil|model|gaze) (\d+) (\d+)')
 OBJECT_PROGRESS = re.compile(r'progress objects (\d+) (\d+)')
 OBJECT_VIDEO_PROGRESS = re.compile(r'progress objects-video (\d+) (\d+)')
 VALIDATION_VIDEO = '04_标定验证叠加视频.mp4'
-OBJECT_VIDEO = '05_目标标注视频.mp4'
+OBJECT_VIDEO = objects_module.VIDEO_NAME
 VIDEOS = {'pupil': '01_二维瞳孔椭圆.mp4', 'model': '02_三维眼模型.mp4', 'gaze': '03_场景注视叠加.mp4',
           'validation': VALIDATION_VIDEO, 'objects': OBJECT_VIDEO}
 METHOD_ZH = {'card': '卡片标定', 'slides': '幻灯片标定', 'mapping': '已有的标定文件'}
@@ -140,6 +141,7 @@ class OfflineJob:
         self.progress = [None] * 6; self.lines = []; self.needs = None; self.result = self.error = self.detail = None
         self.method = None; self.manifest = None; self.manifest_rejected = None; self.options = {}; self.probe = None; self.range = [None, None]
         self.texts = [None] * 6; self.failure = None
+        self.objects_state = None                                 # 'detected', 'off' or 'no_model': whether, and why not, objects were looked for
         self.metrics_range = None                                   # which task segment the metrics were computed for
         self.eyes_done = threading.Event(); self.eyes_done.set()      # closed again while the pupils are being found
         self.halt = threading.Event()                                  # set when the eye samples failed: the step beside it stops
@@ -367,7 +369,8 @@ class OfflineJob:
             if self.progress[STAGE_OBJECTS] != 1: self._objects()
             if self.cancelled: raise JobError('已取消。')
             if self.progress[STAGE_METRICS] != 1:
-                self._metrics()
+                # the metrics are for the task segment, as the dashboard says; its suggested start is known by now
+                self._metrics((self.result or {}).get('gaze_start'))
                 self._attach_metrics()
             self._set(state='ready', detail='分析完成。打开“数据大屏”看指标，或确认任务段的起点后点“生成视频”。'); self.note('分析完成')
         except JobError as error: self._fail(str(error))
@@ -377,18 +380,19 @@ class OfflineJob:
         """Stage 4: the objects in the scene (turned off, or skipped when the model is not there)."""
         self._stage(STAGE_OBJECTS, 0., '目标检测…')
         if self.options.get('objects') is False:
-            self._stage(STAGE_OBJECTS, 1., None); self.note('没有勾选“识别画面里的目标”，跳过目标检测。'); return
+            self._stage(STAGE_OBJECTS, 1., None); self._set(objects_state='off')
+            self.note('没有勾选“识别画面里的目标”，跳过目标检测。'); return
         model = self.root / 'models' / objects_module.MODEL_NAME
         if not model.is_file():
-            self._stage(STAGE_OBJECTS, 1., None)
+            self._stage(STAGE_OBJECTS, 1., None); self._set(objects_state='no_model')
             self.note(f'没有找到检测模型 models\\{objects_module.MODEL_NAME}（见 models\\README.md），跳过目标检测，指标照常。'); return
         if (self.output / 'objects' / 'detections_summary.json').is_file():
-            self._stage(STAGE_OBJECTS, 1., None); self.note('目标检测已经有结果，不重跑。'); return
+            self._stage(STAGE_OBJECTS, 1., None); self._set(objects_state='detected'); self.note('目标检测已经有结果，不重跑。'); return
         def parsed(line):
             m = OBJECT_PROGRESS.match(line)
             if m: self._stage(STAGE_OBJECTS, int(m[1]) / max(1, int(m[2])), f'目标检测：{int(m[1]) * 100 // max(1, int(m[2]))}%')
         for _ in self._run(['-m', 'eyetrack.objects', 'detect', '--recording', str(self.recording), '--output', str(self.output / 'objects')], (parsed,)): pass
-        self._stage(STAGE_OBJECTS, 1., None)
+        self._stage(STAGE_OBJECTS, 1., None); self._set(objects_state='detected')
 
     def _metrics(self, start=None, end=None):
         """Stage 5: the eye-movement metrics of the task segment (re-run when the segment changes)."""
@@ -419,7 +423,7 @@ class OfflineJob:
                     'blinks_per_minute': (summary.get('blinks') or {}).get('per_minute'),
                     'gaze_valid_rate': quality.get('gaze_valid_rate'), 'support_share': quality.get('support_share'),
                     'levels': quality.get('levels'), 'pupil_mean_px': (summary.get('pupil') or {}).get('mean_px'),
-                    'objects': summary.get('objects')}
+                    'objects': summary.get('objects'), 'excel': (self.output / 'metrics' / WORKBOOK_NAME).is_file()}
         self._set(result=dict(self.result, metrics=headline, metrics_range=self.metrics_range))
 
     def _beside(self):
@@ -606,11 +610,18 @@ class OfflineJob:
                     validation_warning = f'标定验证叠加视频未生成：{error}'
                     self.note(validation_warning)
             object_warning = None
-            if getattr(self, 'include_objects_video', True) and (self.output / 'objects' / 'detections.jsonl').is_file():
-                try: self._render_object_video(videos)
-                except JobError as error:
-                    if self.cancelled or self.halt.is_set(): raise
-                    object_warning = f'目标标注视频未生成：{error}'
+            if getattr(self, 'include_objects_video', True):
+                # The overlay video needs the detections; when there are none, the page says why they are missing.
+                if self.objects_state == 'detected' and (self.output / 'objects' / 'detections.jsonl').is_file():
+                    try: self._render_object_video(videos)
+                    except JobError as error:
+                        if self.cancelled or self.halt.is_set(): raise
+                        object_warning = f'目标检测叠加视频未生成：{error}'
+                        self.note(object_warning)
+                else:
+                    object_warning = {'off': '没有生成目标检测叠加视频：这次分析没有勾选“识别画面里的目标”。勾上后再点一次“分析录像”。',
+                                      'no_model': f'没有生成目标检测叠加视频：models 文件夹里没有检测模型 {objects_module.MODEL_NAME}（见 models\\README.md），这次分析没有做目标检测。'}.get(
+                                          self.objects_state, '没有生成目标检测叠加视频：这次分析没有目标检测的结果。')
                     self.note(object_warning)
             self._stage(STAGE_VIDEOS, .96, '转成浏览器能播放的格式…'); self._transcode(videos)
             outputs = self._videos(videos)
@@ -627,14 +638,14 @@ class OfflineJob:
         except Exception as error: self._fail(f'生成视频时出错：{type(error).__name__}: {error}')
 
     def _render_object_video(self, videos):
-        """The detections and the gaze point over the whole recording, for checking the detector."""
+        """The detected objects, boxed, and the gaze point over the whole recording, for checking the detector."""
         details = videos / 'objects'
-        self._stage(STAGE_VIDEOS, .8, '目标标注视频 0%')
+        self._stage(STAGE_VIDEOS, .8, '目标检测叠加视频 0%')
         def parsed(line):
             m = OBJECT_VIDEO_PROGRESS.match(line)
             if m:
                 fraction = int(m[1]) / max(1, int(m[2]))
-                self._stage(STAGE_VIDEOS, .8 + .16 * fraction, f'目标标注视频 {int(fraction * 100)}%')
+                self._stage(STAGE_VIDEOS, .8 + .16 * fraction, f'目标检测叠加视频 {int(fraction * 100)}%')
         for _ in self._run(['-m', 'eyetrack.objects', 'video', '--recording', str(self.recording), '--eye-results', str(self.eye_run),
                             '--mapping', str(self.mapping / 'mapping.json'), '--detections', str(self.output / 'objects'),
                             '--output', str(details)], (parsed,)): pass
@@ -676,6 +687,15 @@ class OfflineJob:
         try: os.startfile(str(path))
         except (OSError, AttributeError) as error: raise JobError(f'无法打开数据大屏：{error}') from None
 
+    def excel(self):
+        """The workbook of the current analysis and the name it is to be saved under: 逐帧数据 and every
+        metric table of the task segment the dashboard shows."""
+        with self.lock:
+            path = self.output / 'metrics' / WORKBOOK_NAME if self.output else None
+            if not path or not path.is_file(): raise JobError('还没有可以导出的 Excel：先点“分析录像”。')
+            name = f'眼动数据-{safe_name(self.recording.name)}.xlsx' if self.recording else WORKBOOK_NAME
+        return path, name
+
     def recalculate(self, start, end):
         """Recompute the metrics for another task segment, on the caller's thread (a few seconds)."""
         if self.busy(): raise JobError('正在处理，请稍等。')
@@ -687,8 +707,10 @@ class OfflineJob:
         duration = (self.result or {}).get('duration_s')
         if start < 0 or (duration is not None and start >= duration): raise JobError(f'起点要在 0 到 {duration:g} 秒之间。')
         if end is not None and (end <= start or (duration is not None and end > duration)): raise JobError(f'终点要大于起点，且不超过 {duration:g} 秒。')
+        before = self.detail
         self._metrics(start, end)
         self._attach_metrics()
+        with self.lock: self.detail = before                                    # the page's line about the job is not about the recalculation
         return {'ok': True}
 
     def _transcode(self, videos):
@@ -760,4 +782,5 @@ class OfflineJob:
             return {'state': self.state, 'recording': self.recording.name if self.recording else None, 'source': self.source,
                     'output': self.output.name if self.output else None, 'method': self.method, 'probe': self.probe,
                     'stages': list(self.progress), 'detail': self.detail, 'needs': self.needs, 'result': self.result, 'error': self.error,
+                    'objects_state': self.objects_state,
                     'manifest': manifest['label'] if manifest else None, 'log': self.lines[::-1][:30]}

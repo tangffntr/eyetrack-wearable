@@ -428,8 +428,9 @@ body.theatre-open .toast { z-index: 200; }
           <button type="button" class="btn primary" id="renderVideos" disabled>生成视频</button>
         </div>
         <label class="switch"><input type="checkbox" id="renderValidation" checked>生成标定验证叠加视频</label>
-        <label class="switch"><input type="checkbox" id="objectVideo" checked>生成目标标注视频</label>
-        <p class="note">第四个视频保留整段录像，便于查看目标和注视点；第五个视频把检出框和注视点画在一起，用来核对目标识别。</p>
+        <label class="switch"><input type="checkbox" id="objectVideo" checked>生成目标检测叠加视频</label>
+        <p class="note">第四个视频保留整段录像，便于查看目标和注视点；第五个视频把识别出的物体框出来（绿色框，写着类别和编号），并画上注视点，用来核对目标识别。</p>
+        <p class="note" id="objectVideoNote" hidden></p>
         <p class="note">分析后会填入建议的起点：最后一个标定停留段结束后 0.5 秒。第三个视频取这一段；改了范围再生成视频，指标也按新范围重算。</p>
       </section>
     </div>
@@ -451,6 +452,7 @@ body.theatre-open .toast { z-index: 200; }
           <div class="row">
             <button type="button" class="btn" id="openDashboard">打开数据大屏</button>
             <button type="button" class="btn quiet" id="gotoDashboard">在本页查看</button>
+            <a class="btn quiet" id="exportExcel" href="/api/offline/export" download hidden>导出 Excel</a>
           </div>
           <ul class="videos" id="videos"></ul>
           <p class="note" id="outputNote"></p>

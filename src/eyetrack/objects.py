@@ -8,8 +8,8 @@
 ``sample-step``-th scene frame — about ten frames a second — and writes ``detections.jsonl``: one line per
 sampled frame with the tracked boxes in scene pixels. Boxes must survive three consecutive samples before
 they are kept, which removes the one-frame mistakes. ``video`` draws the detections and the gaze point of
-the fitted mapping over the recording, for looking at what the detector found; it is written for the
-system player, its captions are English.
+the fitted mapping over the recording (05_目标检测叠加视频.mp4), for looking at what the detector found;
+it is written for the system player, its captions are English.
 
 The model is ``models/yolo11n.onnx`` (Ultralytics YOLO11n, AGPL-3.0); it is not part of the repository —
 see ``models/README.md``. Classes are the 80 COCO classes; every class is kept by default.
@@ -26,7 +26,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from .apply_calibration import DRAWN, WIDTH, SCENE_HEIGHT, HEIGHT, INSET, TEXT_X, load_eye_samples, map_eye_samples, support_hull
+from .apply_calibration import DRAWN, WIDTH, SCENE_HEIGHT, HEIGHT, TEXT_X, load_eye_samples, map_eye_samples, support_hull
 from .cli import dump_json, digest
 from .parallel import _end_with_parent, allow_pool, pipelined, worker_count
 from .recording import read_index, read_jpeg, write_image
@@ -38,6 +38,9 @@ GAP_SAMPLES = 10         # a track may miss this many samples (about a second) a
 IOU_MATCH = .25
 DEFAULT_CONF = .45       # a lower value floods an egocentric desk scene with mistaken boxes (measured)
 NMS_IOU = .5             # same-class boxes overlap more than half get merged
+# Not merged: a same-class box lying inside another one (a tablet comes out as two to four cell phones, one inside
+# another). Taking those out was tried on 2026-12-14 and undone: they take up slots of MAX_DET, and without them
+# more stray boxes get through — 4.1 instead of 3.3 boxes a frame, 266 instead of 224 numbers on the card recording.
 MAX_DET = 12             # at most this many boxes per sampled frame, the most confident ones first: yolo11n
                          # fires a lot on such scenes (and is confidently wrong there), so the flood is capped
 CLASSES = ('person', 'bicycle', 'car', 'motorcycle', 'airplane', 'bus', 'train', 'truck', 'boat',
@@ -51,6 +54,8 @@ CLASSES = ('person', 'bicycle', 'car', 'motorcycle', 'airplane', 'bus', 'train',
            'microwave', 'oven', 'toaster', 'sink', 'refrigerator', 'book', 'clock', 'vase', 'scissors',
            'teddy bear', 'hair drier', 'toothbrush')
 THREADS_EACH = 3         # OpenCV threads inside every worker process: 4 processes × 3 threads was fastest here
+VIDEO_NAME = '05_目标检测叠加视频.mp4'      # the boxes drawn over the recording, with the gaze point
+GREEN = (90, 200, 90)     # the colour of the boxes
 
 # ---- the network in a worker process
 
@@ -284,8 +289,23 @@ def _marker(image, xy, status, preview_scale):
     return colour
 
 
+def _box(image, box, scale):
+    """One detected object: its rectangle, and its class and number on a filled strip, so that the name
+    stays readable over anything that is behind it. The strip sits above the box, or inside its top edge
+    when the box touches the top of the picture."""
+    x0, y0, x1, y1 = [int(round(v * scale[k % 2])) for k, v in enumerate(box['xyxy'])]
+    cv2.rectangle(image, (x0, y0), (x1, y1), GREEN, 2, cv2.LINE_AA)
+    text = f"{box['class']} #{box['id']}"
+    (width, height), base = cv2.getTextSize(text, 0, .55, 1)
+    left = max(0, min(x0, image.shape[1] - width - 6))
+    top = y0 - height - base - 6
+    if top < 0: top = y0 + 2
+    cv2.rectangle(image, (left, top), (left + width + 5, top + height + base + 5), GREEN, -1)
+    cv2.putText(image, text, (left + 2, top + height + 3), 0, .55, (0, 0, 0), 1, cv2.LINE_AA)
+
+
 def video(recording, eye_run, mapping_path, detections_dir, output, *, start_s=None, end_s=None):
-    """05_目标标注视频：检出框（类别和编号）加注视点，画在整段录像上，供核对检测的效果。"""
+    """目标检测叠加视频（05）：把识别出的物体框出来（类别和编号），加上注视点，画在整段录像上，供核对检测的效果。"""
     recording, output = Path(recording), Path(output)
     output.mkdir(parents=True, exist_ok=False)
     model = json.loads(Path(mapping_path).read_text(encoding='utf8'))
@@ -300,7 +320,7 @@ def video(recording, eye_run, mapping_path, detections_dir, output, *, start_s=N
     det_times = [d['t'] * 1e6 + origin for d in detections]
     scale = np.array([WIDTH / model['output_scale'][0], SCENE_HEIGHT / model['output_scale'][1]])
     count = int((scene_times[-1] - scene_times[0]) / 1e6 * 30.) + 1
-    writer = cv2.VideoWriter(str(output / '05_目标标注视频.mp4'), cv2.VideoWriter_fourcc(*'mp4v'), 30., (WIDTH, HEIGHT))
+    writer = cv2.VideoWriter(str(output / VIDEO_NAME), cv2.VideoWriter_fourcc(*'mp4v'), 30., (WIDTH, HEIGHT))
     if not writer.isOpened(): raise RuntimeError('Cannot encode the annotated video')
     previews = sorted({min(count - 1, int(count * f)) for f in (.2, .5, .7, .9)})
     counts = Counter(); drawn_boxes = 0; last_boxes = []
@@ -320,9 +340,7 @@ def video(recording, eye_run, mapping_path, detections_dir, output, *, start_s=N
                     boxes = []
                 drawn = 0
                 for box in boxes:
-                    x0, y0, x1, y1 = [int(round(v * scale[k % 2])) for k, v in enumerate(box['xyxy'])]
-                    cv2.rectangle(cached, (x0, y0), (x1, y1), (90, 200, 90), 2, cv2.LINE_AA)
-                    cv2.putText(cached, f"{box['class']} #{box['id']}", (x0 + 4, max(22, y0 + 20)), 0, .55, (90, 200, 90), 2, cv2.LINE_AA)
+                    _box(cached, box, scale)
                     drawn += 1
                 drawn_boxes += drawn
                 k = bisect_right(eye_times, moment) - 1
@@ -336,7 +354,7 @@ def video(recording, eye_run, mapping_path, detections_dir, output, *, start_s=N
                 frame = np.full((HEIGHT, WIDTH, 3), (18, 18, 18), np.uint8)
                 frame[:SCENE_HEIGHT] = cached
                 cv2.putText(frame, 'OBJECT DETECTION + GAZE (for checking the detector)', (TEXT_X, SCENE_HEIGHT + 30), 0, .65, (240, 240, 240), 1, cv2.LINE_AA)
-                cv2.putText(frame, 'Green box: tracked object | Circle: gaze (dashed = extrapolated)', (TEXT_X, SCENE_HEIGHT + 56), 0, .6, (90, 200, 90), 1, cv2.LINE_AA)
+                cv2.putText(frame, 'Green box: detected object | Circle: gaze (dashed = extrapolated)', (TEXT_X, SCENE_HEIGHT + 56), 0, .6, GREEN, 1, cv2.LINE_AA)
                 cv2.putText(frame, f"t={i / 30.:.2f}s | {drawn} boxes shown", (TEXT_X, SCENE_HEIGHT + 82), 0, .6, (220, 220, 220), 1, cv2.LINE_AA)
                 writer.write(frame)
                 if i % 30 == 0 or i + 1 == count: print(f'progress objects-video {i + 1} {count}', flush=True)
@@ -344,7 +362,7 @@ def video(recording, eye_run, mapping_path, detections_dir, output, *, start_s=N
     finally:
         writer.release()
     dump_json(output / 'object_video_summary.json', {
-        'video': '05_目标标注视频.mp4', 'output_frames': count, 'size_px': [WIDTH, HEIGHT],
+        'video': VIDEO_NAME, 'output_frames': count, 'size_px': [WIDTH, HEIGHT],
         'range_seconds': [start_s, end_s], 'gaze_marker_frames': dict(counts), 'mean_boxes_per_frame': round(drawn_boxes / max(count, 1), 2),
         'detections': str(detections_dir), 'note': 'boxes latched from the nearest earlier detection sample (about ten a second)'})
 

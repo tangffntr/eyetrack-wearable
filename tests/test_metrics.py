@@ -7,7 +7,8 @@ import numpy as np
 import pytest
 
 from eyetrack.metrics import (PARAMS, associate_objects, core, detect_saccades, group_fixations, level,
-                              mark_blink_fixations, merge_small_jumps, nine_grid, stretches_without_pupil)
+                              mark_blink_fixations, merge_small_jumps, nine_grid, pupil_size, sample_events, sample_objects,
+                              stretches_without_pupil)
 
 H = 1 / 120                       # one eye frame at 123 fps, rounded
 
@@ -152,12 +153,39 @@ def test_association_takes_the_smallest_box_and_ignores_far_detections():
     detections = [{'t': 0.98, 'boxes': [{'id': 1, 'class': 'person', 'conf': .9, 'xyxy': [0, 0, 1900, 1000]},
                                         {'id': 2, 'class': 'cup', 'conf': .8, 'xyxy': [50, 50, 200, 200]}]}]
     fixations = [{'id': 1, 'start': 1.0, 'end': 1.2, 'blink_like': False}]
-    associate_objects(fixations, rows, times, detections)
-    assert fixations[0]['object_id'] == 2                          # the cup, not the person that also holds it
-    fixations[0]['start'] = 1.5
-    del fixations[0]['object_id']
-    associate_objects(fixations, rows, times, detections)
-    assert 'object_id' not in fixations[0]                         # the detection is 0.6 s away: too far
+    hits = sample_objects(rows, times, detections)
+    assert hits == [(2, 'cup')]                                      # the cup, not the person that also holds it
+    associate_objects(fixations, times, hits)
+    assert fixations[0]['object_id'] == 2 and fixations[0]['object_class'] == 'cup'
+    fixations[0]['start'] = 1.5; del fixations[0]['object_id']
+    assert sample_objects(rows, [1.6], detections) == [None]        # the detection is 0.6 s away: too far
+    associate_objects(fixations, times, [None])
+    assert 'object_id' not in fixations[0]
+
+
+def test_a_failed_detection_has_no_pupil_size():
+    """eye/samples.csv keeps zeros, or an ellipse too odd to use, where no pupil was detected: that is no very
+    small pupil. (Until 2026-12-14 those zeros went into the pupil statistics.)"""
+    assert pupil_size({'status_2d': 'valid', 'ellipse_axis0_px': '30.5', 'ellipse_axis1_px': '34'}) == 34
+    assert pupil_size({'status_2d': 'implausible_axes', 'ellipse_axis0_px': '0.0', 'ellipse_axis1_px': '0.0'}) is None
+    assert pupil_size({'status_2d': 'low_confidence', 'ellipse_axis0_px': '30.0', 'ellipse_axis1_px': '31.0'}) is None
+    assert pupil_size({'status_2d': 'valid', 'ellipse_axis0_px': '', 'ellipse_axis1_px': ''}) is None
+
+
+def test_every_sample_is_placed_in_its_fixation_its_saccade_and_its_pupil_less_stretch():
+    rows, times = build(PLAN)
+    summary, fixations, saccades, stretches, windows, objects = core(rows, times, (1920, 1080), dict(PARAMS), {})
+    fixation_id, saccade_id, loss_id = sample_events(fixations, saccades, stretches, times)
+    assert len(fixation_id) == len(saccade_id) == len(loss_id) == len(rows)
+    assert sum(1 for value in fixation_id if value) == sum(f['n'] for f in fixations)          # every fixation takes its own samples
+    assert sorted({value for value in saccade_id if value}) == [s['id'] for s in saccades]
+    assert sorted({value for value in loss_id if value}) == list(range(1, len(stretches) + 1))
+    for saccade in saccades:                                      # the rows after the last sample of one fixation, up to the first sample of the next
+        inside = [k for k, value in enumerate(saccade_id) if value == saccade['id']]
+        before = [k for k, value in enumerate(fixation_id) if value == saccade['from']]
+        after = [k for k, value in enumerate(fixation_id) if value == saccade['to']]
+        assert inside[0] == before[-1] + 1 and inside[-1] == after[0] and len(inside) == inside[-1] - inside[0] + 1
+    assert all(not rows[k]['pupil_ok'] for k, value in enumerate(loss_id) if value)              # a stretch holds only frames without a pupil
 
 
 def test_nine_grid_and_level_thresholds():

@@ -68,6 +68,11 @@
       this.recalcButton.addEventListener('click', function () { self.recalculate(); });
     }
     el('button', { class: 'btn', text: '打印 / 另存 PDF', type: 'button', onclick: 'window.print()' }, actions);
+    // 导出 Excel：控制台里从服务下载（范围和这份大屏一致）；单独打开的页面没有服务，只说明文件在哪里
+    if (d.excel && this.options.api) {
+      var link = el('a', { class: 'btn', href: '/api/offline/export', download: d.excel, title: '逐帧眼动数据和各项指标，范围和这份大屏一致' }, actions);
+      link.textContent = '导出 Excel';
+    }
   };
 
   Dashboard.prototype.drawHeadline = function (wrap) {
@@ -280,7 +285,7 @@
       var line = el('div', { style: 'display:flex;align-items:center;gap:8px;margin-top:4px' }, bands);
       el('span', { class: 'sub', text: '#' + row.id + ' ' + esc(row['class']), style: 'width:110px;overflow:hidden;text-overflow:ellipsis' }, line);
       var band = el('div', { class: 'band' }, line);
-      self2.data.fixations.forEach(function (f) {
+      self.data.fixations.forEach(function (f) {
         if (f.object_id !== row.id || f.blink_like) return;
         var a = Math.max(0, (f.start - t0) / Math.max(t1 - t0, 1e-6) * 100), b = Math.min(100, (f.end - t0) / Math.max(t1 - t0, 1e-6) * 100);
         if (b > a) el('i', { style: 'left:' + a + '%;width:' + (b - a) + '%' }, band);
@@ -354,6 +359,7 @@
     el('p', { class: 'sub', text: '口径：注视 = 注视点在画面里 ' + this.data.meta.params.radius_px + ' 像素内持续至少 ' +
       this.data.meta.params.min_fixation_ms + ' 毫秒；扫视幅度、时长和峰值速度来自相邻注视之间；眨眼按瞳孔消失 ' +
       this.data.meta.params.blink_min_ms + '–' + this.data.meta.params.blink_max_ms + ' 毫秒数，是疑似事件。位置是场景画面的像素，没有换算成角度。' }, wrap);
+    if (this.data.excel && !this.options.api) el('p', { class: 'sub', text: 'Excel 工作簿：' + esc(this.data.excel) + '，和这个页面在同一个文件夹（逐帧眼动数据和各项指标，范围和这份大屏一致）。' }, wrap);
   };
 
   Dashboard.prototype.select = function (id) {
@@ -389,13 +395,21 @@
               self.recalcButton.disabled = false;
               if (data.generated !== generated) {
                 self.data = data; self.root.innerHTML = ''; self.draw();
+                self.status.textContent = '已按新的任务段重算。';
               } else self.status.textContent = '等了一分钟还没有算完，稍后再打开。';
             }
           }).catch(function () {});
         }, 1500);
       })
-      .catch(function () { self.status.textContent = '连不上本地服务。'; self.recalcButton.disabled = false; });
+      .then(null, function () { self.status.textContent = '连不上本地服务。'; self.recalcButton.disabled = false; });
   };
+
+  // 画不出来时说的话。读不到数据是“连不上服务”；数据读到了但页面画到一半出错是另一回事，不能说成连不上
+  function failed(root, message) {
+    root.innerHTML = '';
+    var box = el('div', { class: 'dash empty' }, root);
+    box.textContent = message;
+  }
 
   window.Dashboard = {
     render: function (root, data, options) { root.innerHTML = ''; new Dashboard(root, data, options).draw(); },
@@ -403,7 +417,11 @@
       fetch('/api/offline/dashboard', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (data) {
         if (!data || data.ok === false) { root.innerHTML = '<div class="dash empty">还没有分析结果：先在“离线处理”里分析一段录像。</div>'; return; }
         window.Dashboard.render(root, data, options);
-      }).catch(function () { root.innerHTML = '<div class="dash empty">连不上本地服务。</div>'; });
+      }, function () {                                          // 只管读数据失败：请求没发出去，或读回来的不是数据
+        failed(root, '连不上本地服务。请双击项目目录里的启动文件，不要直接打开这个网页。');
+      }).catch(function (error) {                               // 画到一半出错：说清楚是页面的问题
+        failed(root, '数据大屏没有画完（' + (error && error.message ? error.message : error) + '）。可以点“打开数据大屏”用单独的页面看，并把这个提示告诉维护者。');
+      });
     }
   };
   if (window.DASHBOARD_DATA) {

@@ -535,6 +535,11 @@
     $('jobDetail').classList.toggle('is-bad', o.state === 'failed');
     var ready = o.state === 'ready' || o.state === 'done';
     $('gazeStart').disabled = $('gazeEnd').disabled = $('renderVideos').disabled = $('renderValidation').disabled = !ready;
+    // 目标检测叠加视频要有检测结果才生成得了：这次没有做目标检测时，说清楚原因
+    $('objectVideo').disabled = !ready || o.objects_state !== 'detected';
+    set('objectVideoNote', o.objects_state === 'no_model' ? '这次分析没有做目标检测：models 文件夹里没有检测模型（见 models\\README.md），所以生成不了目标检测叠加视频。指标和其余视频照常。'
+      : o.objects_state === 'off' ? '这次分析没有勾选“识别画面里的目标”，没有目标检测的结果，生成不了目标检测叠加视频。勾上后再点一次“分析录像”。' : null);
+    show('objectVideoNote', o.objects_state === 'no_model' || o.objects_state === 'off');
     if (o.result && off.key !== o.output) {                      // 新的一份分析结果：填入建议的任务段起点
       off.key = o.output;
       $('gazeStart').value = o.result.gaze_start == null ? '0' : o.result.gaze_start; $('gazeEnd').value = '';
@@ -544,7 +549,7 @@
     if (o.state !== off.state) {                                 // 只在状态变化时提示一次；页面刚打开时看到的状态不提示
       if (off.seen) {
         if (o.state === 'ready') toast('分析完成。确认任务段的起点后生成视频。');
-        else if (o.state === 'done') toast(o.result.validation_warning || '视频已生成，可以在“结果”里播放。');
+        else if (o.state === 'done') toast(o.result.validation_warning || o.result.object_warning || '视频已生成，可以在“结果”里播放。');
         else if (o.state === 'failed' && o.error) toast(o.error);
       }
       off.state = o.state; off.seen = true;
@@ -567,6 +572,7 @@
              '<a class="btn" href="' + v.url + '" download="' + escapeHtml(v.name) + '">保存</a></div></div></li>';
     }).join('');
     var metrics = r.metrics, figures = $('metricsFigures');
+    show('exportExcel', !!(metrics && metrics.excel));
     if (metrics) {
       var items = [['时长', metrics.duration_s, ' 秒'], ['注视', metrics.fixations, ' 次'], ['平均注视时长', metrics.mean_fixation_ms, ' 毫秒'],
                    ['注视时间占比', metrics.fix_time_share == null ? null : Math.round(metrics.fix_time_share * 100) + '%', ''],
@@ -580,14 +586,16 @@
       }).join('');
       var range = metrics.range || [];
       $('metricsNote').textContent = '任务段 ' + range[0] + '–' + range[1] + ' 秒。指标的口径和完整列表在“数据大屏”里；改了任务段再点“生成视频”，指标会按新范围重算。' +
-        (metrics.objects && metrics.objects.count ? ' 检出目标 ' + metrics.objects.count + ' 个，被注视过 ' + metrics.objects.looked + ' 个。' : '');
+        (metrics.excel ? ' 点“导出 Excel”得到每一个眼帧的眼动数据和各项指标（同一个文件在 metrics 文件夹里，名为 眼动数据.xlsx）。' : '') +
+        (metrics.objects && metrics.objects.seen ? ' 检出目标 ' + metrics.objects.seen + ' 个，被注视过 ' + metrics.objects.looked + ' 个。' : '');
     } else {
       figures.innerHTML = '';
       $('metricsNote').textContent = '这次分析没有眼动指标（旧的结果）。重新点一次“分析录像”即可。';
     }
     var openValidation = $('openValidation');
     if (openValidation) openValidation.addEventListener('click', function () { post('/api/offline/open-validation', {}).then(checked); });
-    set('outputNote', r.validation_warning || (o.output ? '文件在项目目录 outputs\\' + o.output + ' 文件夹里：' + (r.videos ? '视频在 videos 文件夹里，web 子目录用于浏览器播放。'
+    var warnings = [r.validation_warning, r.object_warning].filter(Boolean);
+    set('outputNote', warnings.length ? warnings.join(' ') : (o.output ? '文件在项目目录 outputs\\' + o.output + ' 文件夹里：' + (r.videos ? '视频在 videos 文件夹里，web 子目录用于浏览器播放。'
                                       : '眼动检测结果在 eye 里，标定结果在 mapping 里。') : ''));
   }
   function playVideo(video) {

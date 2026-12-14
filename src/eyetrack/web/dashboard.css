@@ -31,15 +31,19 @@ body.dash-standalone { margin: 0; background: #141414; }
 .dash .grade.is-bad { color: #3a130d; background: var(--dash-bad); }
 .dash .grid3 { display: grid; grid-template-columns: minmax(300px, 1.05fr) minmax(340px, 1.45fr) minmax(230px, .75fr);
   gap: 18px; margin-top: 14px; }
-.dash .panel { background: var(--dash-surface); border: 1px solid var(--dash-line); border-radius: 4px; padding: 12px; min-width: 0; }
+/* 控制台页面自己也有 .panel 和 .empty 两个类（右边的步骤栏、画面上的空白占位）。大屏嵌在控制台里时，它们带来的
+   定位要归位：否则三块面板被放进同一格、叠在一起（2026-12-14 在控制台里看到的），空提示会盖住整页。 */
+.dash .panel { background: var(--dash-surface); border: 1px solid var(--dash-line); border-radius: 4px; padding: 12px; min-width: 0;
+  grid-area: auto; }
 .dash .panel h3 { font-size: 14px; font-weight: 500; margin: 0 0 8px; display: flex; align-items: center; gap: 8px; }
 .dash .panel h3 .note { font-weight: 400; color: var(--dash-muted); font-size: 12px; }
 .dash .map { position: relative; }
 .dash .map img { display: block; width: 100%; border-radius: 3px; }
 .dash .map svg { position: absolute; left: 0; top: 0; width: 100%; height: 100%; cursor: pointer; }
-.dash .map .seg { display: inline-flex; border: 1px solid var(--dash-line); border-radius: 4px; overflow: hidden; margin-left: auto; }
-.dash .map .seg button { border: 0; background: transparent; color: var(--dash-muted); padding: 2px 10px; cursor: pointer; font: inherit; font-size: 12px; }
-.dash .map .seg button.is-on { background: var(--dash-fg); color: #141414; }
+/* 热力图/场景的切换在面板标题里（h3 内），不在 .map 里：选择器早先写成 .map .seg，从来没生效过 */
+.dash .panel h3 .seg { display: inline-flex; flex: none; border: 1px solid var(--dash-line); border-radius: 4px; overflow: hidden; margin-left: auto; }
+.dash .panel h3 .seg button { border: 0; background: transparent; color: var(--dash-muted); padding: 2px 10px; min-height: 0; cursor: pointer; font: inherit; font-size: 12px; letter-spacing: 0; }
+.dash .panel h3 .seg button.is-on { background: var(--dash-fg); color: #141414; }
 .dash svg text { font: 11px/1.2 "Bahnschrift", "Microsoft YaHei UI", sans-serif; }
 .dash .timeline svg { display: block; width: 100%; height: auto; }
 .dash .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 6px; font-size: 12px; color: var(--dash-muted); }
@@ -65,12 +69,13 @@ body.dash-standalone { margin: 0; background: #141414; }
 .dash summary { cursor: pointer; color: var(--dash-muted); font-size: 12px; }
 .dash .status { font-size: 12px; color: var(--dash-muted); min-width: 100%; }
 .dash .scrollbox { max-height: 320px; overflow: auto; }
-.dash .empty { color: var(--dash-muted); padding: 18px 0; text-align: center; }
+.dash .empty, .dash.empty { color: var(--dash-muted); padding: 18px 0; text-align: center; position: static; display: block; }
+.dash.empty { padding: 32px 28px; text-align: left; }
 
 @media print {
   body.dash-standalone, .dash { background: #fff; color: #111; }
   .dash .wrap { max-width: none; padding: 0; }
-  .dash .actions, .dash .map .seg { display: none !important; }
+  .dash .actions, .dash .panel h3 .seg, .dash .panel h3 .note { display: none !important; }
   .dash .panel { border-color: #ccc; background: #fff; break-inside: avoid; }
   .dash .grid3 { grid-template-columns: 1fr 1fr 1fr; }
   .dash .figure .value, .dash h2, .dash .sub, .dash .figure .label, .dash td, .dash th { color: #111; }

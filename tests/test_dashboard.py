@@ -36,6 +36,30 @@ def test_build_carries_everything_the_page_needs(computed):
     assert len(data['timeline']['pupil']) == len(data['timeline']['pupil_t'])
     assert data['windows'] == windows and data['grid'] is not None and data['objects'] is None
     assert data['images']['scene'].startswith('data:image/jpeg')
+    assert data['quality']['gaze_valid_rate'] == summary['quality']['gaze_valid_rate'] and data['quality']['levels']
+    assert data['excel'] is None                                               # said by the metrics step once the workbook is written
+
+
+def test_the_page_reads_only_fields_that_build_writes(computed):
+    """dashboard.js reads the data by name. A field it reads that build() does not write makes the page stop
+    half-way (2026-12-11: 'quality' was missing; the dashboard said it could not reach the service)."""
+    import re
+    rows, times, summary, fixations, saccades, stretches, windows, objects = computed
+    data = dashboard.build(summary, fixations, saccades, stretches, windows, rows, times, {'scene': '', 'heatmap': ''}, None, {}, name='demo')
+    script = (dashboard.WEB / 'dashboard.js').read_text(encoding='utf8')
+    read = set(re.findall(r'\b(?:this\.data|self2?\.data|d)\.([A-Za-z_]\w*)', script))
+    assert 'quality' in read and 'self2' not in script                            # the check sees what once went wrong
+    assert not [name for name in sorted(read) if name not in data]
+
+
+def test_build_carries_the_quality_block_with_and_without_objects(computed):
+    rows, times, summary, fixations, saccades, stretches, windows, objects = computed
+    looked = {'rows': [{'id': 3, 'class': 'cup', 'first_seen_s': 1., 'visible_ms': 2000, 'first_fix_s': 1.2, 'fixations': 2, 'fix_ms': 400, 'share': .5, 'revisits': 1}],
+              'classes': [{'class': 'cup', 'objects': 1, 'fixations': 2, 'fix_ms': 400}], 'transitions': [{'from': 3, 'to': 4, 'count': 1}],
+              'objects_seen': 4, 'objects_looked': 1, 'time_share': .5}
+    data = dashboard.build(summary, fixations, saccades, stretches, windows, rows, times, {'scene': '', 'heatmap': ''}, looked, {'3': 'data:image/jpeg;base64,AAA'})
+    assert data['quality']['levels']['eye_fps'] == 'ok'
+    assert data['objects']['rows'][0]['thumb'].startswith('data:image/jpeg') and data['objects']['objects_seen'] == 4
 
 
 def test_the_standalone_page_contains_the_data(tmp_path, computed):

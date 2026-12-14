@@ -222,3 +222,23 @@ def test_offline_endpoints_say_what_is_wrong_and_a_video_is_sent_in_pieces(conso
     assert console.get('/api/offline/still/pupil', raw=True)[0] == b'\xff\xd8later'   # the second still, as a picture of the video
     copy.unlink()
     assert console.get('/api/offline/video/pupil', raw=True)[0] == original.read_bytes()   # no browser copy: the original is sent
+
+
+def test_the_dashboard_and_the_workbook_are_served_once_they_exist(console, tmp_path):
+    def missing(path, words):
+        with pytest.raises(urllib.error.HTTPError) as caught: console.get(path)
+        assert caught.value.code == 404 and words in json.load(caught.value)['error'], path
+    missing('/api/offline/dashboard', '还没有眼动指标')                              # nothing analysed in this session
+    missing('/api/offline/export', '还没有可以导出的 Excel')
+    console.studio.offline.output = tmp_path; console.studio.offline.recording = tmp_path / 'outputs' / 'UVC-dual-7'
+    (tmp_path / 'metrics').mkdir()
+    (tmp_path / 'metrics' / 'dashboard.json').write_text('{"version": 1, "quality": {"levels": {}}}', encoding='utf8')
+    body, headers = console.get('/api/offline/dashboard', raw=True)
+    assert json.loads(body)['quality'] == {'levels': {}} and headers['Content-Type'].startswith('application/json')
+    (tmp_path / 'metrics' / '眼动数据.xlsx').write_bytes(b'PK\x03\x04 the workbook')
+    body, headers = console.get('/api/offline/export', raw=True)
+    assert body == b'PK\x03\x04 the workbook' and headers['Content-Type'] == 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    assert headers['Content-Disposition'] == "attachment; filename=\"eye-movement-data-UVC-dual-7.xlsx\"; filename*=UTF-8''%E7%9C%BC%E5%8A%A8%E6%95%B0%E6%8D%AE-UVC-dual-7.xlsx"
+    assert headers['Cache-Control'] == 'no-store'
+    dashboard = (ROOT / 'src' / 'eyetrack' / 'web' / 'dashboard.js').read_text(encoding='utf8')
+    assert "href: '/api/offline/export'" in dashboard                                     # the page's export button asks for exactly this

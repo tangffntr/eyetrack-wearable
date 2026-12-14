@@ -7,8 +7,10 @@ Nothing is fitted here. The mapping is applied to every eye sample the way the v
 gaze samples of the task segment are grouped into fixations (dispersion threshold, I-DT), the stretches
 between them become saccades, and the stretches without a pupil become suspected blinks, signal loss or
 "no eyes in view". Everything is written into ``output``: tables (CSV with BOM, English headers),
-``summary.json``, a Chinese report, three PNG figures, and the data of the dashboard
-(``dashboard.json``, written by :mod:`eyetrack.dashboard`, which also writes the standalone page).
+``summary.json``, a Chinese report, three PNG figures, the data of the dashboard
+(``dashboard.json``, written by :mod:`eyetrack.dashboard`, which also writes the standalone page), and the
+Excel workbook ``眼动数据.xlsx`` for later research (:mod:`eyetrack.workbook`: every frame of the range in one
+row, and every metric table).
 
 Positions are scene pixels, durations milliseconds, speeds pixels per second, pupil size the longer axis
 of the fitted ellipse in pixels. Nothing is converted to degrees or millimetres: the scene camera's field
@@ -66,17 +68,25 @@ def _median(values):
     return float(np.median(values)) if len(values) else None
 
 
+def pupil_size(row):
+    """The longer axis of the pupil ellipse (pixels) when a pupil was detected, else None. A failed detection
+    leaves zeros, or an ellipse too odd to use, in the row; those must not count as a very small pupil."""
+    if row['status_2d'] != 'valid': return None
+    axes = [float(row[k]) for k in ('ellipse_axis0_px', 'ellipse_axis1_px') if row.get(k) not in (None, '')]
+    return max(axes) if axes else None
+
+
 def gaze_rows(eye, model, hull):
-    """The mapping applied to every eye row, without interpolating: a row keeps its own status."""
+    """The mapping applied to every eye row, without interpolating: a row keeps its own status.
+    The eye row itself comes along as ``raw`` (what the Excel workbook writes column by column)."""
     rows = []
     for row in eye:
         point, status, distance = map_sample(model, row, hull)
-        pupil = max((float(row[k]) for k in ('ellipse_axis0_px', 'ellipse_axis1_px') if row.get(k) not in (None, '')), default=None)
         rows.append({'eye_frame': int(row['frame']), 'host_us': int(row['host_batch_us']),
                      'pupil_ok': row['status_2d'] == 'valid',
                      'gaze_ok': status in DRAWN,
                      'status_2d': row['status_2d'], 'mapping_status': status, 'x': float(point[0]) if point is not None else None,
-                     'y': float(point[1]) if point is not None else None, 'pupil': pupil})
+                     'y': float(point[1]) if point is not None else None, 'pupil': pupil_size(row), 'raw': row})
     return rows
 
 
@@ -246,30 +256,61 @@ def nine_grid(fixations, size):
     return [round(g / total, 4) for g in grid] if total else [None] * 9
 
 
-def associate_objects(fixations, rows, times, detections):
-    """The object each fixation looked at: the smallest box that held the gaze point, for the detection
-    sample nearest in time (at most ``MATCH_US`` away) of at least half the fixation's samples."""
-    if not detections: return
+def nearest_detection(detections, det_times, t):
+    """The detection sample nearest in time to ``t`` (at most ``MATCH_US`` away), or None."""
+    j = bisect_right(det_times, t) - 1                    # the last sample at or before t ...
+    if j + 1 < len(det_times) and (j < 0 or abs(det_times[j + 1] - t) < abs(det_times[j] - t)): j = j + 1   # ... or the first after it
+    if j < 0 or abs(det_times[j] - t) > MATCH_US / 1e6: return None
+    return detections[j]
+
+
+def sample_objects(rows, times, detections):
+    """For every gaze sample the object it lies in: the smallest box that holds the gaze point, for the
+    detection sample nearest in time (at most ``MATCH_US`` away). ``(object id, class)`` or None, one
+    per row. This is what the Excel workbook notes beside every frame and what fixations are judged by."""
+    if not detections: return [None] * len(rows)
     det_times = [d['t'] for d in detections]
+    out = []
+    for row, t in zip(rows, times):
+        hit, area = None, None
+        if row['gaze_ok']:
+            found = nearest_detection(detections, det_times, t)
+            if found:
+                for box in found['boxes']:
+                    x0, y0, x1, y1 = box['xyxy']
+                    if x0 <= row['x'] <= x1 and y0 <= row['y'] <= y1:
+                        this = (x1 - x0) * (y1 - y0)
+                        if area is None or this < area: hit, area = (box['id'], box['class']), this
+        out.append(hit)
+    return out
+
+
+def associate_objects(fixations, times, hits):
+    """The object each fixation looked at: the object under the gaze point (see :func:`sample_objects`)
+    for at least half of the fixation's samples that lie on one."""
     for fixation in fixations:
         lo = bisect_right(times, fixation['start'] - MATCH_US / 1e6); hi = bisect_right(times, fixation['end'] + MATCH_US / 1e6)
-        votes = Counter()
-        for i in range(lo, hi):
-            row = rows[i]
-            if not row['gaze_ok']: continue
-            j = bisect_right(det_times, times[i]) - 1
-            j = j + 1 if j + 1 < len(det_times) and abs(det_times[j + 1] - times[i]) < abs(det_times[j] - times[i]) else j
-            if j < 0 or abs(det_times[j] - times[i]) > MATCH_US / 1e6: continue
-            hit = None; area = None
-            for box in detections[j]['boxes']:
-                x0, y0, x1, y1 = box['xyxy']
-                if x0 <= row['x'] <= x1 and y0 <= row['y'] <= y1:
-                    this = (x1 - x0) * (y1 - y0)
-                    if area is None or this < area: hit, area = box, this
-            if hit is not None: votes[(hit['id'], hit['class'])] += 1
+        votes = Counter(hit for hit in hits[lo:hi] if hit)
         counted = sum(votes.values())
         if counted and votes.most_common(1)[0][1] >= .5 * counted:
             fixation['object_id'], fixation['object_class'] = votes.most_common(1)[0][0]
+
+
+def sample_events(fixations, saccades, stretches, times):
+    """Which fixation, saccade and pupil-less stretch every sample belongs to: three lists, one entry per
+    sample. A fixation takes the samples from its first to its last, the first one included (it used to be
+    left out, so the first sample of a fixation had no event); the saccade from one fixation to the next
+    also takes the next fixation's first sample (the one it lands on); a stretch of rows without a pupil
+    takes all the rows in it. A sample can be in a fixation and in a stretch at the same time (a blink
+    inside a fixation that was bridged), so all three are given."""
+    fixation_id, saccade_id, loss_id = [None] * len(times), [None] * len(times), [None] * len(times)
+    for f in fixations:
+        for i in range(bisect_left(times, f['start']), bisect_right(times, f['end'])): fixation_id[i] = f['id']
+    for s in saccades:
+        for i in range(bisect_right(times, s['start']), bisect_right(times, s['end'])): saccade_id[i] = s['id']
+    for number, s in enumerate(stretches, 1):
+        for i in range(bisect_left(times, s['start']), bisect_right(times, s['end'])): loss_id[i] = number
+    return fixation_id, saccade_id, loss_id
 
 
 def object_tables(fixations, detections, size):
@@ -335,7 +376,8 @@ def core(rows, times, size, params, calibration, detections=None):
         fixation['support_share'] = round(sum(span) / len(span), 3) if span else None
     saccades = detect_saccades(kept, usable, params)
     stretches = stretches_without_pupil(rows, times, params)
-    if detections: associate_objects(kept, rows, times, detections)
+    hits = sample_objects(rows, times, detections) if detections else None
+    if hits: associate_objects(kept, times, hits)
     duration = times[-1] - times[0]
     frames = len(rows)
     counted = Counter(r['mapping_status'] for r in rows)
@@ -425,19 +467,15 @@ def write_tables(output, summary, fixations, saccades, stretches, windows, rows,
               [(s['kind'], round(s['start'], 3), round(s['end'], 3), round(s['ms'])) for s in stretches])
     csv_write('windows.csv', ('start_s', 'end_s', 'fixation_count', 'mean_fixation_ms', 'saccade_count', 'blink_count', 'pupil_mean_px', 'gaze_valid_share'),
               [(w['start'], w['end'], w['fixations'], w['mean_fixation_ms'] or '', w['saccades'], w['blinks'], w['pupil_mean_px'] or '', w['gaze_valid_share'] if w['gaze_valid_share'] is not None else '') for w in windows])
-    event_of = {}
-    for f in fixations:
-        for i in range(bisect_right(times, f['start']), bisect_right(times, f['end'])):
-            event_of[i] = f'fixation {f["id"]}'
-    for s in saccades:
-        for i in range(bisect_right(times, s['start']), bisect_right(times, s['end'])):
-            event_of[i] = f'saccade {s["id"]}'
+    fixation_id, saccade_id, _ = sample_events(fixations, saccades, stretches, times)
+    def event(i):                                       # the saccade names the sample it lands on, as before
+        return f'saccade {saccade_id[i]}' if saccade_id[i] else (f'fixation {fixation_id[i]}' if fixation_id[i] else '')
     csv_write('gaze_events.csv', ('eye_frame', 't_s', 'host_batch_us', 'status_2d', 'mapping_status', 'x_scene_px', 'y_scene_px',
                                   'speed_px_s', 'pupil_axis_px', 'event', 'object_id', 'object_class'),
               [(r.get('eye_frame', i + 1), round(t, 4), r.get('host_us', ''), r['status_2d'], r['mapping_status'],
                 round(r['x'], 1) if r['gaze_ok'] else '', round(r['y'], 1) if r['gaze_ok'] else '',
                 round(r['speed']) if r.get('speed') is not None else '',
-                round(r['pupil'], 1) if r['pupil'] is not None else '', event_of.get(i, ''),
+                round(r['pupil'], 1) if r['pupil'] is not None else '', event(i),
                 r.get('object_id', ''), r.get('object_class', '')) for i, (r, t) in enumerate(zip(rows, times))])
     flat = []
     def walk(prefix, value):
@@ -512,7 +550,7 @@ def report(summary, windows, objects):
 
 def run(recording, eye_run, mapping_path, output, *, start_s=None, end_s=None, params=None, objects=None):
     """The whole step: read the earlier results, compute, write. ``output`` is the ``metrics`` folder."""
-    from . import dashboard
+    from . import dashboard, workbook          # the workbook reads this module's helpers: imported here, not above
     output.mkdir(parents=True, exist_ok=True)
     model = json.loads(Path(mapping_path).read_text(encoding='utf8'))
     correspondences = json.loads((Path(mapping_path).parent / 'correspondences.json').read_text(encoding='utf8'))
@@ -555,7 +593,7 @@ def run(recording, eye_run, mapping_path, output, *, start_s=None, end_s=None, p
     written_objects = None
     if object_tables_made is not None and objects_dir is not None:
         written_objects = write_object_files(objects_dir, object_tables_made, fixations, detections, recording)
-    summary['objects'] = {'count': len(object_tables_made['rows']), 'looked': object_tables_made['objects_looked'],
+    summary['objects'] = {'seen': object_tables_made['objects_seen'], 'looked': object_tables_made['objects_looked'],
                           'time_share': object_tables_made['time_share']} if object_tables_made else None
     kept_fix = [f for f in fixations if not f['blink_like']]
     text = write_tables(output, summary, fixations, saccades, stretches, windows, rows, times, object_tables_made)
@@ -565,6 +603,18 @@ def run(recording, eye_run, mapping_path, output, *, start_s=None, end_s=None, p
               sorted((written_objects or {}).get('thumbs', {}).items())} if objects_dir is not None else {}
     dashboard_data = dashboard.build(summary, fixations, saccades, stretches, windows, rows, times, figures,
                                      object_tables_made, thumbs, name=Path(recording).name)
+    # The Excel workbook (every frame and every metric table). When it fails, the rest stands: the page
+    # then has no export button and the log says why.
+    try:
+        scene_numbers = [s.frame for s in scenes]
+        latest = np.searchsorted(scene_times, times, side='right') - 1        # the scene frame shown when each eye frame came
+        scene_of = [scene_numbers[k] if k >= 0 else None for k in latest]
+        workbook.write(output / workbook.NAME, name=Path(recording).name, summary=summary, fixations=fixations, saccades=saccades,
+                       stretches=stretches, windows=windows, rows=rows, times=times, scene_of=scene_of,
+                       hits=sample_objects(rows, times, detections) if detections else None, objects=object_tables_made)
+        dashboard_data['excel'] = workbook.NAME
+    except Exception as error:
+        print(f'Excel 工作簿没有写成（其余结果不受影响）：{type(error).__name__}: {error}', flush=True)
     dashboard.write_dashboard(output, dashboard_data)
     summary['compute_seconds'] = round(time.perf_counter() - began, 2)
     print(json.dumps({'output': str(output), 'fixations': summary['fixations']['count'], 'saccades': summary['saccades']['count'],

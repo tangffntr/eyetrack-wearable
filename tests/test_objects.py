@@ -23,6 +23,15 @@ def test_decoding_scales_the_boxes_back_and_picks_the_best_class():
     assert not decode(output_with([], classes=80), 1., 0, 0, .35)
 
 
+def test_a_box_inside_another_of_the_same_class_is_kept_for_now():
+    """Known, and left as it is on purpose (see NMS_IOU in objects.py): a box lying inside another of the same class
+    survives, because the usual NMS only merges boxes that overlap by half of their joint area."""
+    phone = CLASSES.index('cell phone')
+    raw = output_with([(320, 300, 300, 160, phone, .8), (320, 300, 150, 120, phone, .7)])
+    found = decode(raw, scale=1., left=0, top=0, conf=.35)
+    assert [box['conf'] for box in found] == pytest.approx([.8, .7]) and found[1]['xyxy'] == [245.0, 240.0, 395.0, 360.0]
+
+
 def test_the_letterbox_centres_the_picture_and_decoding_undoes_it():
     image = np.zeros((1080, 1920, 3), np.uint8)
     canvas, scale, left, top = letterbox(image)

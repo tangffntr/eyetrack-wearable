@@ -164,10 +164,26 @@ def test_recording_in_four_videos_out_with_the_questions_on_the_way(project):
     state = wait(job)
     assert state['state'] == 'ready', state['error']
     assert state['method'] == 'slides' and state['stages'] == [1, 1, 1, 1, 1, None] and state['manifest'] == 'calibration/right'
+    assert state['objects_state'] == 'no_model'                             # this project has no models\yolo11n.onnx: detection was skipped, and said so
+    assert any('没有找到检测模型' in line for line in state['log'])
     calibration = state['result']['calibration']
     assert calibration['method_zh'] == '幻灯片标定' and calibration['fit_points'] == 9 and calibration['held_out'] is not None
     assert calibration['in_sample'] < 15 and calibration['cross_validated'] < 20 and calibration['held_out'] < 20, calibration
     assert 19 < state['result']['duration_s'] < 22 and 18.5 < state['result']['gaze_start'] < 19.7 and state['result']['videos'] is None
+    # the metrics came with their dashboard and their Excel workbook
+    metrics = state['result']['metrics']
+    assert metrics['fixations'] >= 1 and metrics['excel'] is True and (job.output / 'metrics' / '数据大屏.html').is_file()
+    assert metrics['range'][0] == state['result']['gaze_start']                    # for the suggested task segment, as the dashboard says
+    assert metrics['range'][1] >= state['result']['duration_s'] - .1                # ... through the last eye frame of the recording
+    assert metrics['objects'] is None                                            # no detection ran: no object counts
+    workbook_path, download_name = job.excel()
+    assert workbook_path == job.output / 'metrics' / '眼动数据.xlsx' and download_name == f'眼动数据-{job.recording.name}.xlsx'
+    from test_xlsx import read
+    book = read(workbook_path)
+    assert list(book)[:3] == ['说明', '指标汇总', '逐帧数据'] and '目标兴趣' not in book      # no detection ran: no object sheets
+    saved = json.loads((job.output / 'metrics' / 'summary.json').read_text(encoding='utf8'))
+    assert len(book['逐帧数据'][0]) == saved['quality']['eye_frames'] + 2                  # one row per eye frame of the task segment
+    with pytest.raises(JobError, match='还没有可以导出的 Excel'): OfflineJob(root).excel()  # nothing analysed in that job
     with pytest.raises(JobError): job.render(-1, None)
     with pytest.raises(JobError): job.render(1, .5)
     start = state['result']['gaze_start']
@@ -176,6 +192,8 @@ def test_recording_in_four_videos_out_with_the_questions_on_the_way(project):
     assert state['state'] == 'done', state['error']
     videos = state['result']['videos']
     assert [v['name'] for v in videos] == VIDEOS + ['04_标定验证叠加视频.mp4']
+    assert state['result']['validation_warning'] is None
+    assert '没有生成目标检测叠加视频' in state['result']['object_warning'] and '检测模型' in state['result']['object_warning']   # why the fifth video is missing
     for video in videos:
         original, web, still = job.paths(video['key'])
         assert original.is_file() and still.is_file() and video['bytes'] == original.stat().st_size

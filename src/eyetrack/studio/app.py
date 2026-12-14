@@ -22,7 +22,7 @@ import webbrowser
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, unquote, urlparse
+from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from .live import calibration as live
 from .live.capture import Capture
@@ -38,7 +38,9 @@ SCENE_CAMERA, EYE_CAMERA = 'HBVCAM Camera', 'USB Camera'
 RATE_CHECK_S = 4.           # a camera's frame rate is judged once capture has run this long
 SLOW_SHARE = .6             # below this share of the frame rate its format promised, a camera is said to be slow
 MIME = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
-        '.jpg': 'image/jpeg', '.png': 'image/png', '.mp4': 'video/mp4', '.json': 'application/json; charset=utf-8'}
+        '.jpg': 'image/jpeg', '.png': 'image/png', '.mp4': 'video/mp4', '.json': 'application/json; charset=utf-8',
+        '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}
+ASCII_FALLBACK = {'眼动数据': 'eye-movement-data'}     # download names for browsers that read only ASCII
 
 
 def _source_label(source):
@@ -320,6 +322,22 @@ def make_handler(studio):
             if not path.is_file(): return self._send(404, {'ok': False, 'error': 'not found'})
             self._send(200, path.read_bytes(), MIME.get(path.suffix, 'application/octet-stream'))
 
+        def _download(self, path, name):
+            """A file for the browser to save under ``name``. The name goes into the header twice: an ASCII one
+            for programs that cannot read anything else, and the real one."""
+            data = path.read_bytes()
+            stem = Path(name).stem
+            for word, english in ASCII_FALLBACK.items():              # 眼动数据-… → eye-movement-data-…
+                if stem.startswith(word): stem = english + stem[len(word):]
+            plain = re.sub(r'[^A-Za-z0-9._-]', '-', stem) + path.suffix   # whatever is not ASCII yet becomes a dash
+            self.send_response(200)
+            self.send_header('Content-Type', MIME.get(path.suffix, 'application/octet-stream'))
+            self.send_header('Content-Disposition', f'attachment; filename="{plain}"; filename*=UTF-8\'\'{quote(name)}')
+            self.send_header('Content-Length', str(len(data)))
+            self.send_header('Cache-Control', 'no-store')
+            self.end_headers()
+            self.wfile.write(data)
+
         def _video_file(self, path):
             """A video as a whole or, with a Range header, as the part the browser asks for (it seeks that way)."""
             size = path.stat().st_size; start, end = 0, size - 1
@@ -410,6 +428,10 @@ def make_handler(studio):
                     path_metrics = studio.offline.output / 'metrics' / 'dashboard.json' if studio.offline.output else None
                     if not path_metrics or not path_metrics.is_file(): return self._send(404, {'ok': False, 'error': '还没有眼动指标。先在“离线处理”里分析一段录像。'})
                     return self._file(path_metrics)
+                if path == '/api/offline/export':                  # the Excel workbook of the analysis, as a download
+                    try: file, name = studio.offline.excel()
+                    except JOB_ERRORS as error: return self._send(404, {'ok': False, 'error': str(error)})
+                    return self._download(file, name)
                 if path.startswith('/api/offline/video/'):
                     files = studio.offline.paths(unquote(path[len('/api/offline/video/'):]))
                     if not files: return self._send(404, {'ok': False, 'error': 'not found'})

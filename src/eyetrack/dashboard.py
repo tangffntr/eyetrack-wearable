@@ -145,8 +145,10 @@ def build(summary, fixations, saccades, stretches, windows, rows, times, figures
                      'valid_t': [round(times[i], 2) for i in pick],
                      'valid': [1 if rows[i]['gaze_ok'] else 0 for i in pick]},
         'windows': windows, 'grid': summary['distribution']['grid'],
+        'quality': summary['quality'],                    # the page's quality row; without it the page stops half-way
         'images': {'scene': figures['scene'], 'heatmap': figures['heatmap']},
         'objects': None, 'sensitivity': summary['sensitivity'],
+        'excel': None,                                    # set to the workbook's name once 眼动数据.xlsx is written
     }
     if objects is not None:
         rows_out = []
