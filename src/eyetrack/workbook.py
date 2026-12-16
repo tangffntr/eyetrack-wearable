@@ -11,7 +11,8 @@ files and the dashboard and covers the same range (the task segment). Its sheets
 - 指标汇总 — every metric with its unit, as the dashboard's headline and quality rows have it;
 - 逐帧数据 — one row per eye frame: the pupil, the 3D eye model, the gaze point, its speed, the event
   the frame belongs to, and the object it lies in;
-- 注视, 扫视, 眨眼与丢失, 时间窗 — one row per event or per window;
+- 注视, 扫视, 不可观测间隔, 眨眼与丢失, 时间窗 — one row per event or per window (an unobservable gap is the
+  stretch between two fixations that is not a saccade: too long, or the gaze point is mostly missing);
 - 目标兴趣, 目标类别, 目标转移 — only when objects were detected; 阈值灵敏度.
 
 The data sheets have two header rows: the Chinese name with its unit, and under it the English name
@@ -24,7 +25,7 @@ import math
 import unicodedata
 from itertools import islice
 
-from .metrics import PARAM_ZH, sample_events
+from .metrics import OBJECT_MIN_SAMPLES, OBJECT_RESULT_ZH, PARAM_ZH, sample_labels
 from .xlsx import Sheet, write_workbook
 
 NAME = '眼动数据.xlsx'
@@ -63,11 +64,12 @@ FRAMES = [
     ('gaze_y_px', '注视点 Y（像素）', '同上'),
     ('gaze_speed_px_s', '注视速度（像素/秒）', '离上一个有效注视点的距离除以时间差（40 毫秒以内）'),
     ('fixation_offset_px', '离注视中心的距离（像素）', '在注视里时离这个注视中心的距离；不在注视里为空'),
-    ('event', '事件', 'fixation 注视、saccade 扫视、blink 疑似眨眼、loss 信号丢失、no_eyes 未见眼睛；空是没有归类的帧。没有注视点的帧按瞳孔丢失段算'),
+    ('event', '事件', 'fixation 注视、saccade 扫视、gap 不可观测间隔、blink 疑似眨眼、loss 信号丢失、no_eyes 未见眼睛；空是没有归类的帧。没有注视点的帧按瞳孔丢失段算。和 gaze_events.csv 的“事件”一列相同'),
     ('fixation_id', '注视编号', '“注视”表里的编号'),
     ('fixation_blink_like', '这个注视疑似眨眼（1 是）', '被标为疑似眨眼的注视，没有计入注视统计'),
     ('saccade_id', '扫视编号', '“扫视”表里的编号'),
     ('loss_id', '瞳孔丢失段编号', '“眨眼与丢失”表里的编号；这段时间没有检出瞳孔'),
+    ('gap_id', '间隔编号', '“不可观测间隔”表里的编号；两个注视之间不算扫视的间隔'),
     ('time_window', '时间窗序号', '“时间窗”表里的序号'),
     ('object_id', '目标编号', '注视点落在哪个检出目标的框里；“目标兴趣”表里的编号'),
     ('object_class', '目标类别', '检出目标的类别，COCO 的 80 类之一，英文'),
@@ -77,7 +79,8 @@ PUPIL_STATES = ('valid', 'no_pupil', 'low_confidence', 'implausible_axes', 'inva
 MODEL_STATES = ('model_estimate', 'warmup_estimate', 'post_gap_estimate', 'model_out_of_range', 'low_3d_detection_confidence',
                 'invalid_model_geometry', 'nonfinite_model', 'invalid_2d', 'not_requested', 'processing_error')
 MAPPING_STATES = ('mapped_in_support', 'extrapolated', 'out_of_scene', 'nonfinite_input', 'nonfinite_mapping')
-EVENTS = ('fixation', 'saccade', 'blink', 'loss', 'no_eyes')
+EVENTS = ('fixation', 'saccade', 'gap', 'blink', 'loss', 'no_eyes')
+OBJECT_RESULTS = ('on', 'no_detection', 'not_in_a_box', 'few_hits')
 STATE_ZH = {
     'valid': '已检出瞳孔', 'no_pupil': '没有检出瞳孔', 'low_confidence': '置信度低，没有采用',
     'implausible_axes': '瞳孔大小异常（椭圆两轴不合常理），没有采用', 'invalid_ellipse': '没有检出瞳孔',
@@ -88,25 +91,34 @@ STATE_ZH = {
     'model_out_of_range': '超出模型的范围', 'low_3d_detection_confidence': '二维检测的置信度低',
     'invalid_model_geometry': '模型几何无效', 'nonfinite_model': '结果不是有限数', 'invalid_2d': '二维检测无效，没有建模',
     'not_requested': '没有要求三维模型', 'processing_error': '处理出错',
-    'fixation': '注视', 'saccade': '扫视（两个注视之间）', 'blink': '疑似眨眼（瞳孔消失 40–400 毫秒）',
+    'fixation': '注视', 'saccade': '扫视（两个注视之间，短，且多数采样点有注视点）',
+    'gap': '不可观测间隔（两个注视之间太长，或多数采样点没有注视点；不算扫视）',
+    'blink': '疑似眨眼（瞳孔消失 40–400 毫秒）',
     'loss': '信号丢失（瞳孔消失 0.4–2 秒）', 'no_eyes': '未见眼睛（瞳孔消失超过 2 秒）',
+    'on': '看了这个目标', 'no_detection': '没有检测结果：这段时间附近没有检测样本，不能判断看没看目标',
+    'not_in_a_box': '注视点不在任何一个检出目标的框里', 'few_hits': '落在同一个框里的采样点太少',
 }
 UNITS = {'_px': '像素', '_ms': '毫秒', '_s': '秒'}
 GRID = ('左上', '中上', '右上', '左中', '正中', '右中', '左下', '正下', '右下')
 # 事件表: title, Chinese names, English names, how many units wide a column is at least
 FIXATIONS = (['注视编号', '开始（秒）', '结束（秒）', '时长（毫秒）', '注视中心 X（像素）', '注视中心 Y（像素）', '离散度（像素）', '样本数',
-              '标定范围内样本占比（%）', '疑似眨眼（1 是）', '进入前的扫视编号', '离开时的扫视编号', '目标编号', '目标类别'],
+              '标定范围内样本占比（%）', '疑似眨眼（1 是）', '进入前的扫视编号', '离开时的扫视编号', '目标编号', '目标类别',
+              '落在目标框内的采样点数', '这段注视的采样点数', '有检测结果的采样点占比（%）', '目标判定'],
              ['fixation_id', 'start_s', 'end_s', 'duration_ms', 'x_px', 'y_px', 'rms_px', 'n_samples', 'support_share_pct',
-              'suspected_blink', 'saccade_before', 'saccade_after', 'object_id', 'object_class'])
+              'suspected_blink', 'saccade_before', 'saccade_after', 'object_id', 'object_class',
+              'object_hits', 'object_samples', 'object_covered_pct', 'object_result'])
 SACCADES = (['扫视编号', '开始（秒）', '结束（秒）', '时长（毫秒）', '幅度（像素）', '峰值速度（像素/秒）', '起点注视编号', '终点注视编号',
-             '起点 X（像素）', '起点 Y（像素）', '终点 X（像素）', '终点 Y（像素）'],
+             '起点 X（像素）', '起点 Y（像素）', '终点 X（像素）', '终点 Y（像素）', '有注视点的采样点数', '采样点数'],
             ['saccade_id', 'start_s', 'end_s', 'duration_ms', 'amplitude_px', 'peak_speed_px_s', 'from_fixation', 'to_fixation',
-             'from_x_px', 'from_y_px', 'to_x_px', 'to_y_px'])
+             'from_x_px', 'from_y_px', 'to_x_px', 'to_y_px', 'valid_samples', 'samples'])
+GAPS = (['间隔编号', '开始（秒）', '结束（秒）', '时长（毫秒）', '起点注视编号', '终点注视编号', '有注视点的采样点数', '采样点数'],
+        ['gap_id', 'start_s', 'end_s', 'duration_ms', 'from_fixation', 'to_fixation', 'valid_samples', 'samples'])
 LOSSES = (['编号', '类别', '开始（秒）', '结束（秒）', '时长（毫秒）'], ['loss_id', 'kind', 'start_s', 'end_s', 'duration_ms'])
 WINDOWS = (['时间窗序号', '开始（秒）', '结束（秒）', '注视次数', '平均注视时长（毫秒）', '扫视次数', '眨眼次数', '瞳孔大小（像素）', '注视有效率（%）'],
            ['time_window', 'start_s', 'end_s', 'fixation_count', 'mean_fixation_ms', 'saccade_count', 'blink_count', 'pupil_mean_px', 'gaze_valid_pct'])
-OBJECTS = (['目标编号', '类别', '第一次检出（秒）', '第一次到最后一次检出的间隔（毫秒）', '首次注视（秒）', '注视次数', '注视时长（毫秒）', '占全部注视时间的比例（%）', '回看次数'],
-           ['object_id', 'object_class', 'first_seen_s', 'visible_ms', 'first_fix_s', 'fixations', 'fix_ms', 'share_pct', 'revisits'])
+OBJECTS = (['目标编号', '类别', '第一次检出（秒）', '第一次到最后一次检出的间隔（毫秒）', '首次注视（秒）', '注视次数', '注视时长（毫秒）', '占全部注视时间的比例（%）', '回看次数',
+            '检测器给过的类别和次数'],
+           ['object_id', 'object_class', 'first_seen_s', 'visible_ms', 'first_fix_s', 'fixations', 'fix_ms', 'share_pct', 'revisits', 'class_votes'])
 CLASSES = (['类别', '目标数', '注视次数', '注视时长（毫秒）'], ['object_class', 'objects', 'fixations', 'fix_ms'])
 TRANSITIONS = (['从目标编号', '从目标类别', '到目标编号', '到目标类别', '次数'], ['from_object', 'from_class', 'to_object', 'to_class', 'count'])
 SENSITIVITY = (['离散度半径（像素）', '最短注视时长（毫秒）', '注视次数', '平均时长（毫秒）'], ['radius_px', 'min_fixation_ms', 'fixations', 'mean_ms'])
@@ -131,10 +143,9 @@ def width(label):
     return max(9, size + 2)
 
 
-def frame_rows(rows, times, fixations, labels, stretches, window_s, scene_of, hits):
-    """The rows of 逐帧数据, one list per eye frame, in the order of ``FRAMES``."""
-    fixation_id, saccade_id, loss_id = labels
-    kinds = [s['kind'] for s in stretches]
+def frame_rows(rows, times, fixations, labels, window_s, scene_of, hits):
+    """The rows of 逐帧数据, one list per eye frame, in the order of ``FRAMES``. ``labels`` comes from
+    :func:`eyetrack.metrics.sample_labels`: the event of every frame and the four ids, the same as in the CSV."""
     centre = {f['id']: (f['x'], f['y']) for f in fixations}
     blink_like = {f['id']: int(f['blink_like']) for f in fixations}
     begin = times[0]
@@ -143,14 +154,10 @@ def frame_rows(rows, times, fixations, labels, stretches, window_s, scene_of, hi
         raw = row.get('raw') or {}
         seen = row['status_2d'] == 'valid'                       # only a detected pupil has a position and a size
         ellipse = raw if seen else {}
-        fixation, saccade, loss = fixation_id[index], saccade_id[index], loss_id[index]
+        event, fixation, saccade, loss, gap = labels[index]      # named the way the CSV names it (metrics.sample_labels)
         hit = hits[index] if hits else None
         valid = row['gaze_ok']
         offset = None
-        # What the frame is. Without a gaze point there is no eye movement to name, so such a frame goes by its
-        # pupil-less stretch (blink, loss, no_eyes); the others by the saccade, then the fixation, they are in.
-        kind = kinds[loss - 1] if loss else ''
-        event = kind if loss and not valid else 'saccade' if saccade else 'fixation' if fixation else kind
         if fixation and valid:
             offset = round(math.hypot(row['x'] - centre[fixation][0], row['y'] - centre[fixation][1]), 1)
         yield [
@@ -170,17 +177,19 @@ def frame_rows(rows, times, fixations, labels, stretches, window_s, scene_of, hi
             round(row['speed'], 1) if row.get('speed') is not None else None,
             offset,
             event,
-            fixation, blink_like.get(fixation), saccade, loss,
+            fixation, blink_like.get(fixation), saccade, loss, gap,
             min(int((t - begin) // window_s), count - 1) + 1,
             hit[0] if hit else None, hit[1] if hit else None,
         ]
 
 
 def fixation_rows(fixations, saccades):
+    """注视, one row per fixation; the three object columns say how sure the object is."""
     before = {s['to']: s['id'] for s in saccades}; after = {s['from']: s['id'] for s in saccades}
     return [[f['id'], round(f['start'], 3), round(f['end'], 3), round((f['end'] - f['start']) * 1000), round(f['x'], 1), round(f['y'], 1),
              round(f['rms'], 1), f['n'], percent(f.get('support_share')), int(f['blink_like']),
-             before.get(f['id']), after.get(f['id']), f.get('object_id'), f.get('object_class')] for f in fixations]
+             before.get(f['id']), after.get(f['id']), f.get('object_id'), f.get('object_class'),
+             f.get('object_hits'), f.get('object_samples'), percent(f.get('object_covered')), f.get('object_result') or ''] for f in fixations]
 
 
 def saccade_rows(fixations, saccades):
@@ -188,7 +197,12 @@ def saccade_rows(fixations, saccades):
     def spot(number, axis): return round(by_id[number][axis], 1) if number in by_id else None
     return [[s['id'], round(s['start'], 3), round(s['end'], 3), round((s['end'] - s['start']) * 1000), round(s['amplitude'], 1),
              round(s['peak']) if s['peak'] is not None else None, s['from'], s['to'],
-             spot(s['from'], 'x'), spot(s['from'], 'y'), spot(s['to'], 'x'), spot(s['to'], 'y')] for s in saccades]
+             spot(s['from'], 'x'), spot(s['from'], 'y'), spot(s['to'], 'x'), spot(s['to'], 'y'), s['valid_samples'], s['samples']] for s in saccades]
+
+
+def gap_rows(gaps):
+    return [[g['id'], round(g['start'], 3), round(g['end'], 3), round((g['end'] - g['start']) * 1000), g['from'], g['to'],
+             g['valid_samples'], g['samples']] for g in gaps]
 
 
 def loss_rows(stretches):
@@ -204,7 +218,7 @@ def object_rows(objects):
     """The three object tables, with the class named beside every number in the transitions."""
     names = {r['id']: r['class'] for r in objects['rows']}
     looked = [[r['id'], r['class'], r.get('first_seen_s'), r.get('visible_ms'), r['first_fix_s'], r['fixations'], r['fix_ms'],
-               percent(r['share']), r['revisits']] for r in objects['rows']]
+               percent(r['share']), r['revisits'], r.get('class_votes') or ''] for r in objects['rows']]
     classes = [[c['class'], c['objects'], c['fixations'], c['fix_ms']] for c in objects['classes']]
     moves = [[t['from'], names.get(t['from']), t['to'], names.get(t['to']), t['count']] for t in objects['transitions']]
     return looked, classes, moves
@@ -248,6 +262,8 @@ def summary_rows(summary, objects):
     add('扫视', '峰值速度最大值', s['peak_max'], '像素/秒', 'saccades.peak_max')
     add('扫视', '路径总长', s['path_px'], '像素', 'saccades.path_px')
     add('扫视', '路径效率', s['efficiency'], '', 'saccades.efficiency', '首尾直线距离除以路径总长，1 为一直走过去')
+    add('扫视', '不可观测间隔', summary['gaps']['count'], '段', 'gaps.count', '两个注视之间不算扫视的间隔（太长，或多数采样点没有注视点）')
+    add('扫视', '不可观测间隔总时长', summary['gaps']['total_s'], '秒', 'gaps.total_s')
     add('眨眼（疑似）', '次数', b['count'], '次', 'blinks.count')
     add('眨眼（疑似）', '每分钟次数', b['per_minute'], '次/分', 'blinks.per_minute')
     add('眨眼（疑似）', '平均时长', b['mean_ms'], '毫秒', 'blinks.mean_ms')
@@ -261,6 +277,9 @@ def summary_rows(summary, objects):
         add('目标兴趣', '检出目标数', objects['objects_seen'], '个', 'objects.objects_seen')
         add('目标兴趣', '被注视过的目标数', objects['objects_looked'], '个', 'objects.objects_looked')
         add('目标兴趣', '落在目标上的注视时间占比', percent(objects['time_share']), '%', 'objects.time_share')
+        add('目标兴趣', '有检测结果的时间占有效注视点的比例', percent(objects.get('coverage')), '%', 'objects.coverage', '其余时间不能判断看没看目标')
+        for kind, ms in (objects.get('elsewhere') or {}).items():
+            if ms: add('目标兴趣', f'没有落到目标上的注视时间：{OBJECT_RESULT_ZH.get(kind, kind)}', ms, '毫秒', f'objects.elsewhere.{kind}')
     add('标定', '方式', c.get('method_zh'), '', 'calibration.method_zh')
     add('标定', '拟合点数', c.get('fit_points'), '个', 'calibration.fit_points')
     add('标定', '拟合点误差中位数', c.get('in_sample'), '像素', 'calibration.in_sample')
@@ -291,34 +310,44 @@ def note_rows(name, summary, has_objects):
             ['单位', '位置是像素：注视点在场景画面里，瞳孔在眼相机画面里，原点都在左上角；时长是毫秒，比率是百分数。没有换算成角度或毫米。'],
             ['注视', f'注视点在 {params["radius_px"]:g} 像素内持续至少 {params["min_fixation_ms"]:g} 毫秒算一次注视，'
                      f'中间不到 {params["gap_ms"]:g} 毫秒的中断不打断它。戴着眼镜转头盯着同一个东西也算注视。'],
-            ['扫视', '两个注视之间的那段眼动；峰值速度只对幅度足够大的扫视给出。'],
+            ['扫视', f'两个注视之间的那段眼动，时长不超过 {params["saccade_max_ms"]:g} 毫秒，并且至少 {params["saccade_min_valid"]:.0%} 的眼帧有注视点；'
+                      '峰值速度只对幅度足够大的扫视给出。'],
+            ['不可观测间隔', f'两个注视之间不算扫视的间隔：超过 {params["saccade_max_ms"]:g} 毫秒，或者有注视点的眼帧不到 {params["saccade_min_valid"]:.0%}。'
+                               '眨眼、低头、出画时眼睛怎么动的，数据里没有；这些间隔不计入扫视的次数、时长和路径。'],
             ['眨眼', f'按“瞳孔消失 {params["blink_min_ms"]:g}–{params["blink_max_ms"]:g} 毫秒”数出来的疑似事件，没有和眼睑图像核对；'
                      '低头、遮挡也会造成瞳孔短暂消失，眨眼率偏高时对着时间轴核对。'],
             ['注视点状态', '标定范围外（extrapolated）的点是外推，误差比范围内的大，离得越远越不可靠；出画（out_of_scene）的点没有画出来，也不计入。'],
             ['事件', '每个眼帧归入一个事件。没有注视点的帧按它所在的瞳孔丢失段算（blink、loss、no_eyes）；有注视点的帧按扫视、注视的次序算，'
-                      '三个编号列给出它属于哪一个。没有归类的帧“事件”为空。一个眼帧可以既在注视里又在瞳孔丢失段里（注视中间夹着的一次短眨眼）。']]
+                     '再是瞳孔丢失段、不可观测间隔。编号列给出它属于哪一个，和 gaze_events.csv 的同一列逐行相同。没有归类的帧“事件”为空。'
+                     '一个眼帧可以既在注视里又在瞳孔丢失段里（注视中间夹着的一次短眨眼）。']]
     if has_objects:
-        rows.append(['目标', '“目标编号”“目标类别”是注视点所落的检出目标（取离这一帧最近的检测样本，50 毫秒以内）。检测模型是通用的 YOLO11n，'
-                            '在第一人称画面上会漏检和认错，目标一栏当参考，配合目标检测叠加视频核对。'])
+        rows.append(['目标', f'“目标编号”“目标类别”是注视点所落的检出目标（取离这一帧最近的检测样本，50 毫秒以内）。一段注视算看了某个目标，'
+                            f'要有至少 {OBJECT_MIN_SAMPLES} 个采样点、并且过半的采样点落在它的框里；这段时间没有检测样本时不判断。'
+                            '检测模型是通用的 YOLO11n（COCO 的 80 类），会漏检和认错，目标一栏当参考，配合目标检测叠加视频核对。'])
     rows += [['用 pandas 读', 'pd.read_excel(path, sheet_name="逐帧数据", skiprows=[0])：第一行是中文名称，第二行是英文名；其余各张数据表也是这样。'],
              [], ['逐帧数据的列', '']]
     rows += [[key, f'{label}：{note}' if note else label] for key, label, note in FRAMES]
     rows += [[], ['取值的含义', '']]
+    meanings = dict(STATE_ZH)
+    meanings['saccade'] = f'扫视（两个注视之间，{params["saccade_max_ms"]:g} 毫秒以内，且至少 {params["saccade_min_valid"]:.0%} 的眼帧有注视点）'
+    meanings['gap'] = f'不可观测间隔（两个注视之间，超过 {params["saccade_max_ms"]:g} 毫秒，或有注视点的眼帧不到 {params["saccade_min_valid"]:.0%}；不算扫视）'
+    meanings['few_hits'] = f'落在同一个框里的采样点太少（不到 {OBJECT_MIN_SAMPLES} 个，或不过半）'
     for column, title, values in (('pupil_status', '瞳孔检测状态', PUPIL_STATES), ('model_status', '三维眼模型状态', MODEL_STATES),
-                                  ('mapping_status', '注视点状态', MAPPING_STATES), ('event', '事件', EVENTS)):
+                                  ('mapping_status', '注视点状态', MAPPING_STATES), ('event', '事件', EVENTS),
+                                  ('object_result', '目标判定（“注视”表）', OBJECT_RESULTS)):
         rows.append([f'取值：{title}', f'“{column}”这一列可以有的取值'])
-        rows += [[f'    {value}', STATE_ZH.get(value, value)] for value in values]
+        rows += [[f'    {value}', meanings.get(value, value)] for value in values]
         if column == 'mapping_status':
             rows.append(['    （其余）', '没有注视点：这里写着瞳孔检测状态的取值，见上面'])
     return rows
 
 
-def write(path, *, name, summary, fixations, saccades, stretches, windows, rows, times, scene_of, hits, objects=None):
+def write(path, *, name, summary, fixations, saccades, gaps, stretches, windows, rows, times, scene_of, hits, objects=None):
     """Write the workbook to ``path``. ``rows`` and ``times`` are the samples of the range, ``scene_of`` the
     scene frame shown at each of them, ``hits`` what :func:`eyetrack.metrics.sample_objects` found per
     sample (None without object detection), ``objects`` the tables of ``core`` when objects were detected."""
-    labels = sample_events(fixations, saccades, stretches, times)
-    frames = frame_rows(rows, times, fixations, labels, stretches, summary['params']['window_s'], scene_of, hits)
+    labels = sample_labels(rows, times, fixations, saccades, gaps, stretches)
+    frames = frame_rows(rows, times, fixations, labels, summary['params']['window_s'], scene_of, hits)
     names = [column[1] for column in FRAMES]
     sheets = [Sheet('说明', [['项目', '内容']], note_rows(name, summary, objects is not None),
                      [max(24, max(width(column[0]) for column in FRAMES)), 110], filt=False),
@@ -331,6 +360,7 @@ def write(path, *, name, summary, fixations, saccades, stretches, windows, rows,
         sheets.append(Sheet(title, list(spec), rows_out, [width(label) for label in spec[0]]))
     table('注视', FIXATIONS, fixation_rows(fixations, saccades))
     table('扫视', SACCADES, saccade_rows(fixations, saccades))
+    table('不可观测间隔', GAPS, gap_rows(gaps))
     table('眨眼与丢失', LOSSES, loss_rows(stretches))
     table('时间窗', WINDOWS, window_rows(windows))
     if objects:

@@ -59,8 +59,10 @@ def heat_field(fixations, sigma_px):
     return field / top if top > 0 else field
 
 
-def write_figures(output, rows, times, fixations, saccades, stretches, middle, params):
-    """落点分布.png、扫视路径.png、时间轴.png, plus the scene and heatmap data URLs for the page."""
+def write_figures(output, rows, times, fixations, saccades, gaps, stretches, middle, params):
+    """落点分布.png、扫视路径.png、时间轴.png, plus the scene and heatmap data URLs for the page.
+    On the timeline's saccade row the stretches between two fixations that are not saccades (blinks, the
+    gaze point missing) are drawn in a pale orange underneath."""
     import matplotlib
     matplotlib.use('Agg', force=True)
     import matplotlib.pyplot as plt
@@ -103,6 +105,7 @@ def write_figures(output, rows, times, fixations, saccades, stretches, middle, p
              if i and rows[i]['gaze_ok'] and rows[i - 1]['gaze_ok'] and t - times[i - 1] <= .1]
     ribbon(axes[0], valid, '#4c78a8', 'valid')
     ribbon(axes[1], [(f['start'], f['end']) for f in fixations], '#59a14f', 'fix')
+    ribbon(axes[2], [(g['start'], g['end']) for g in gaps], '#f6d5b0', 'gap')      # not a saccade: the way is not in the data
     ribbon(axes[2], [(s['start'], s['end']) for s in saccades], '#f28e2b', 'sac')
     for kind, colour, label in (('blink', '#e15759', 'blink'), ('loss', '#9c9c9c', 'loss'), ('no_eyes', '#b04a4a', 'no eyes')):
         ribbon(axes[3], [(s['start'], s['end']) for s in stretches if s['kind'] == kind], colour, label)
@@ -117,7 +120,7 @@ def write_figures(output, rows, times, fixations, saccades, stretches, middle, p
     return {'scene': data_url(scene), 'heatmap': data_url(composed)}
 
 
-def build(summary, fixations, saccades, stretches, windows, rows, times, figures, objects, thumbs, name=''):
+def build(summary, fixations, saccades, gaps, stretches, windows, rows, times, figures, objects, thumbs, name=''):
     """One dictionary with everything the dashboard draws. Small and self-contained: the page loads it once."""
     step = max(1, len(times) // TIMELINE_POINTS)
     pick = list(range(0, len(rows), step))
@@ -137,6 +140,7 @@ def build(summary, fixations, saccades, stretches, windows, rows, times, figures
                        'object_id': f.get('object_id'), 'object_class': f.get('object_class')} for f in fixations],
         'saccades': [[round(s['start'], 3), round(s['end'], 3), round(s['amplitude'], 1),
                       round(s['peak']) if s['peak'] is not None else None] for s in saccades],
+        'gaps': [[round(g['start'], 3), round(g['end'], 3)] for g in gaps],
         'stretches': [[round(s['start'], 3), round(s['end'], 3), s['kind']] for s in stretches],
         'timeline': {'pupil_t': [round(times[i], 2) for i in pick],
                      'pupil': [round(rows[i]['pupil'], 1) if rows[i]['pupil'] is not None else None for i in pick],
@@ -157,7 +161,8 @@ def build(summary, fixations, saccades, stretches, windows, rows, times, figures
             rows_out.append({**row, 'thumb': thumb})
         data['objects'] = {'rows': rows_out[:30], 'classes': objects['classes'], 'transitions': objects['transitions'],
                            'objects_seen': objects['objects_seen'], 'objects_looked': objects['objects_looked'],
-                           'time_share': objects['time_share']}
+                           'time_share': objects['time_share'], 'coverage': objects.get('coverage'),
+                           'elsewhere': objects.get('elsewhere') or {}}
     return data
 
 

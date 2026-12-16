@@ -7,9 +7,12 @@
 ``detect`` runs a YOLO11 ONNX model through OpenCV's DNN module (no extra Python dependency) over every
 ``sample-step``-th scene frame — about ten frames a second — and writes ``detections.jsonl``: one line per
 sampled frame with the tracked boxes in scene pixels. Boxes must survive three consecutive samples before
-they are kept, which removes the one-frame mistakes. ``video`` draws the detections and the gaze point of
-the fitted mapping over the recording (05_目标检测叠加视频.mp4), for looking at what the detector found;
-it is written for the system player, its captions are English.
+they are kept, which removes the one-frame mistakes. A tracked object keeps one class: the class most of its
+boxes had. ``detections_summary.json`` says how the pictures were prepared for the network (``preprocess``);
+:func:`current` tells whether a folder's detections were made the way this version makes them.
+``video`` draws the detections and the gaze point of the fitted mapping over the recording
+(05_目标检测叠加视频.mp4), for looking at what the detector found; it is written for the system player,
+its captions are English.
 
 The model is ``models/yolo11n.onnx`` (Ultralytics YOLO11n, AGPL-3.0); it is not part of the repository —
 see ``models/README.md``. Classes are the 80 COCO classes; every class is kept by default.
@@ -33,16 +36,24 @@ from .recording import read_index, read_jpeg, write_image
 
 MODEL_NAME = 'yolo11n.onnx'
 INPUT = 640
+# Ultralytics' own predictor divides the picture by 255 before it goes into the network; the exported ONNX graph
+# does not. Fed 0–255 instead (until 2026-12-16) the network called almost everything on a desk "cell phone",
+# with a confidence near 1 — on the card recording 656 of 754 boxes.
+INPUT_SCALE = 1. / 255
+PREPROCESS = 2           # how the pictures were prepared for the network; detections_summary.json carries it, so
+                         # that results made the old way (1: not divided by 255) are recognised and not used
 PERSIST = 3              # a box must be seen in this many consecutive samples before it counts
 GAP_SAMPLES = 10         # a track may miss this many samples (about a second) and stay the same object
 IOU_MATCH = .25
-DEFAULT_CONF = .45       # a lower value floods an egocentric desk scene with mistaken boxes (measured)
-NMS_IOU = .5             # same-class boxes overlap more than half get merged
-# Not merged: a same-class box lying inside another one (a tablet comes out as two to four cell phones, one inside
-# another). Taking those out was tried on 2026-12-14 and undone: they take up slots of MAX_DET, and without them
-# more stray boxes get through — 4.1 instead of 3.3 boxes a frame, 266 instead of 224 numbers on the card recording.
-MAX_DET = 12             # at most this many boxes per sampled frame, the most confident ones first: yolo11n
-                         # fires a lot on such scenes (and is confidently wrong there), so the flood is capped
+DEFAULT_CONF = .35       # measured on the two recordings with the right input: at .25 the whole tablet comes out
+                         # as "cell phone" and classes that are not in the room appear (kite, bird, motorcycle);
+                         # at .45 real objects at the edge of the picture are lost (a bottle at .33)
+NMS_IOU = .5             # same-class boxes that overlap by more than half are merged
+MAX_DET = 12             # at most this many boxes per sampled frame, the most confident ones first
+CROSS_IOU = .5           # a track takes a box of another class only while that box still covers it this much (the
+                         # detector renaming an object); it never moves onto another class by its centre
+MATCH_US = 50_000        # a detection sample stands for the gaze samples at most this far from it in time
+TTL_US = 150_000         # in the video a box is still drawn at this age, thinner; older ones are not drawn
 CLASSES = ('person', 'bicycle', 'car', 'motorcycle', 'airplane', 'bus', 'train', 'truck', 'boat',
            'traffic light', 'fire hydrant', 'stop sign', 'parking meter', 'bench', 'bird', 'cat', 'dog',
            'horse', 'sheep', 'cow', 'elephant', 'bear', 'zebra', 'giraffe', 'backpack', 'umbrella',
@@ -82,8 +93,10 @@ def letterbox(image, size=INPUT):
     return canvas, scale, left, top
 
 
-def decode(output, scale, left, top, conf, max_det=MAX_DET):
-    """YOLO11's raw output (1, 84, N) into boxes of the original picture. Each anchor keeps its best class."""
+def decode(output, scale, left, top, conf, max_det=MAX_DET, size=None):
+    """YOLO11's raw output (1, 84, N) into boxes of the original picture. Each anchor keeps its best class.
+    ``size`` is the picture's (width, height): a box that runs past the edge of the picture is cut off there
+    and marked ``clipped``; one that lies outside it is dropped."""
     out = output[0].T
     boxes = out[:, :4].copy()
     boxes[:, :2] -= boxes[:, 2:] / 2
@@ -99,10 +112,22 @@ def decode(output, scale, left, top, conf, max_det=MAX_DET):
     for k in np.asarray(keep).reshape(-1):
         i = int(index[int(k)]); class_id = int(best[i]); x0, y0, w, h = boxes[i]
         xyxy = [(x0 - left) / scale, (y0 - top) / scale, (x0 + w - left) / scale, (y0 + h - top) / scale]
-        found.append({'class': CLASSES[class_id] if class_id < len(CLASSES) else str(class_id),
-                      'conf': float(value[i]), 'xyxy': [round(v, 1) for v in xyxy]})
+        box = {'class': CLASSES[class_id] if class_id < len(CLASSES) else str(class_id),
+               'conf': float(value[i]), 'xyxy': [round(v, 1) for v in xyxy]}
+        if size:
+            cut = [max(0., min(xyxy[0], size[0])), max(0., min(xyxy[1], size[1])),
+                   max(0., min(xyxy[2], size[0])), max(0., min(xyxy[3], size[1]))]
+            if cut[2] - cut[0] < 1 or cut[3] - cut[1] < 1: continue           # outside the picture
+            box['xyxy'] = [round(v, 1) for v in cut]
+            if box['xyxy'] != [round(v, 1) for v in xyxy]: box['clipped'] = 1
+        found.append(box)
     found.sort(key=lambda box: -box['conf'])
     return found[:max_det]
+
+
+def blob(canvas):
+    """The picture the way the network was trained to see it: RGB, every value from 0 to 1, on a square canvas."""
+    return cv2.dnn.blobFromImage(canvas, INPUT_SCALE, (INPUT, INPUT), (0, 0, 0), swapRB=True, crop=False)
 
 
 def _detect_one(item):
@@ -112,9 +137,9 @@ def _detect_one(item):
     image = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
     if image is None: raise ValueError(f'Cannot decode scene {record.frame}')
     canvas, scale, left, top = letterbox(image)
-    net.setInput(cv2.dnn.blobFromImage(canvas, 1.0, (INPUT, INPUT), (0, 0, 0), swapRB=True, crop=False))
+    net.setInput(blob(canvas))
     began = time.perf_counter()
-    found = decode(net.forward(), scale, left, top, conf, max_det)
+    found = decode(net.forward(), scale, left, top, conf, max_det, (image.shape[1], image.shape[0]))
     return record.frame, found, (time.perf_counter() - began) * 1000
 
 
@@ -131,10 +156,16 @@ def track(samples, gap_samples=GAP_SAMPLES, iou_match=IOU_MATCH):
 
     Between two samples the picture may have moved as a whole (the head turned), so before matching, the
     boxes of the later sample are shifted by the median motion of a first greedy match. Matching is then
-    two passes: boxes by overlap, and what is left by how far their centres moved — a turned head often
-    slides the whole picture enough that boxes stop overlapping but keep their place relative to each
-    other. A track that is not seen for ``gap_samples`` samples ends; an identity needs ``PERSIST``
-    consecutive samples before it is kept, and short-lived tracks are dropped afterwards.
+    in passes: a track takes the box of its own class that still overlaps it; what is left may take a box
+    of another class only while that box still covers it (``CROSS_IOU`` — the detector renaming the same
+    object, which happens: a keyboard comes out as a cell phone for a sample); and what is still left is
+    matched by how far its centre moved, again only within its class. So an identity never drifts from one
+    kind of object onto another. A track that is not seen for ``gap_samples`` samples ends; an identity
+    needs ``PERSIST`` consecutive samples before it is kept, and short-lived tracks are dropped afterwards.
+
+    A track keeps a vote for every class it was given, and is known by the class most of its boxes had so
+    far: it does not change its name with every sample. When the detector gave it more than one class,
+    its boxes carry the votes (``votes``); :func:`settle_classes` settles them at the end.
     """
     active, next_id, out = [], 0, []
     for n, sample in enumerate(samples):
@@ -154,47 +185,97 @@ def track(samples, gap_samples=GAP_SAMPLES, iou_match=IOU_MATCH):
         for track_item in active: track_item['moved'] = [track_item['xyxy'][0] + shift[0], track_item['xyxy'][1] + shift[1],
                                                          track_item['xyxy'][2] + shift[0], track_item['xyxy'][3] + shift[1]]
         claimed = set()
-        for track_item in active:                                          # pass one: the boxes still overlap
+
+        def take(track_item, k):
+            claimed.add(k)
+            box = boxes[k]
+            track_item['xyxy'] = box['xyxy']; track_item['conf'] = box['conf']
+            track_item['votes'][box['class']] += 1                     # a tie keeps the class it had so far
+            track_item['class'] = track_item['votes'].most_common(1)[0][0]
+            track_item['hits'] += 1; track_item['misses'] = 0; track_item['last_sample'] = n
+        for track_item in active:                                          # pass one: the box of its own class that still overlaps
             best, best_iou = None, iou_match
             for k, box in enumerate(boxes):
-                if k in claimed: continue
+                if k in claimed or box['class'] != track_item['class']: continue
                 overlap = iou(track_item['moved'], box['xyxy'])
                 if overlap > best_iou: best, best_iou = k, overlap
-            if best is not None:
-                claimed.add(best)
-                box = boxes[best]
-                track_item['xyxy'] = box['xyxy']; track_item['conf'] = box['conf']; track_item['class'] = box['class']
-                track_item['hits'] += 1; track_item['misses'] = 0; track_item['last_sample'] = n
-        for track_item in active:                                          # pass two: the centres did not move far
+            if best is not None: take(track_item, best)
+        for track_item in active:                                          # pass two: renamed for a sample, but still the same place
+            if track_item['last_sample'] == n: continue
+            best, best_iou = None, CROSS_IOU
+            for k, box in enumerate(boxes):
+                if k in claimed or box['class'] == track_item['class']: continue
+                overlap = iou(track_item['moved'], box['xyxy'])
+                if overlap > best_iou: best, best_iou = k, overlap
+            if best is not None: take(track_item, best)
+        for track_item in active:                                          # pass three: the centre did not move far
             if track_item['last_sample'] == n: continue
             x0, y0, x1, y1 = track_item['moved']; reach = .6 * math.hypot(x1 - x0, y1 - y0)
             cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
             best, best_dist = None, reach
             for k, box in enumerate(boxes):
-                if k in claimed: continue
+                if k in claimed or box['class'] != track_item['class']: continue
                 bx0, by0, bx1, by1 = box['xyxy']
                 distance = math.hypot((bx0 + bx1) / 2 - cx, (by0 + by1) / 2 - cy)
                 if distance < best_dist: best, best_dist = k, distance
-            if best is not None:
-                claimed.add(best)
-                box = boxes[best]
-                track_item['xyxy'] = box['xyxy']; track_item['conf'] = box['conf']; track_item['class'] = box['class']
-                track_item['hits'] += 1; track_item['misses'] = 0; track_item['last_sample'] = n
+            if best is not None: take(track_item, best)
         for k, box in enumerate(boxes):
             if k in claimed: continue
             active.append({'id': next_id, 'xyxy': box['xyxy'], 'conf': box['conf'], 'class': box['class'],
-                           'hits': 1, 'misses': 0, 'first_sample': n, 'last_sample': n})
+                           'votes': Counter({box['class']: 1}), 'hits': 1, 'misses': 0, 'first_sample': n, 'last_sample': n})
             next_id += 1
         for track_item in active: track_item['misses'] += 0 if track_item['last_sample'] == n else 1
         kept = [t for t in active if t['misses'] <= gap_samples]
         # 只有这一帧刚被看到的已确认轨迹才进输出；旧框每行重复输出会让一帧里堆满过时的框，
         # 断开的空档由 stitch() 把前后两段接回来。
         confirmed = [t for t in kept if t['hits'] >= PERSIST and t['last_sample'] == n]
-        out.append({'frame': sample['frame'], 't': sample['t'],
-                    'boxes': [{'id': t['id'], 'class': t['class'], 'conf': round(t['conf'], 3), 'xyxy': [round(v, 1) for v in t['xyxy']]}
-                              for t in sorted(confirmed, key=lambda t: -t['conf'])]})
+        line = []
+        for t in sorted(confirmed, key=lambda t: -t['conf']):
+            item = {'id': t['id'], 'class': t['class'], 'conf': round(t['conf'], 3), 'xyxy': [round(v, 1) for v in t['xyxy']]}
+            if len(t['votes']) > 1: item['votes'] = dict(t['votes'])   # the detector disagreed on this one: say how often
+            line.append(item)
+        out.append({'frame': sample['frame'], 't': sample['t'], 'boxes': line})
         active = kept
     return out
+
+
+def settle_classes(tracked):
+    """One identity, one class, from its first sample to its last: the class most of its boxes had over the
+    whole track (``stitch`` runs first, so chains that belong together are counted together). A track that
+    got more than one class keeps the votes on its boxes, the same total on each."""
+    votes = {}
+    for sample in tracked:
+        for box in sample['boxes']:
+            mine = votes.setdefault(box['id'], Counter())
+            for name, count in (box.get('votes') or {}).items(): mine[name] = max(mine[name], count)
+            mine[box['class']] = max(mine[box['class']], 1)
+    for sample in tracked:
+        for box in sample['boxes']:
+            mine = votes[box['id']]
+            box['class'] = mine.most_common(1)[0][0]
+            if len(mine) > 1: box['votes'] = dict(mine)
+            else: box.pop('votes', None)
+    return tracked
+
+
+def nearest_sample(times, t):
+    """The index in ``times`` (sorted) of the sample nearest to ``t`` — the later one when two are as near —
+    or None when there is no sample. The metrics and the video both take their boxes from the sample this
+    picks, so they judge the same gaze moment by the same boxes."""
+    if not times: return None
+    j = bisect_right(times, t)
+    if j == 0: return 0
+    if j >= len(times): return len(times) - 1
+    return j if times[j] - t <= t - times[j - 1] else j - 1
+
+
+def current(detections_dir):
+    """Whether the detections in ``detections_dir`` were made the way this version of the program makes them
+    (``preprocess`` in detections_summary.json is this version's). Results made before the input was divided
+    by 255 look like detections and are not: they must not be used."""
+    try: summary = json.loads((Path(detections_dir) / 'detections_summary.json').read_text(encoding='utf8'))
+    except (OSError, ValueError): return False
+    return summary.get('preprocess') == PREPROCESS
 
 
 def stitch(tracked, max_gap=3):
@@ -235,8 +316,27 @@ def stitch(tracked, max_gap=3):
     return tracked
 
 
+def make_room(output):
+    """``output`` is about to receive detections. A folder that already holds detections made this way is
+    left alone (an error says so), and so is one with no detections summary in it; one that holds detections
+    made the old way is put aside under a new name, and the line to say so is returned (None when the
+    folder was free)."""
+    if not output.exists(): return None
+    summary_path = output / 'detections_summary.json'
+    old = json.loads(summary_path.read_text(encoding='utf8')) if summary_path.is_file() else {}
+    made = old.get('preprocess', 1) if old else None             # a summary without the number is the first version
+    if made == PREPROCESS or made is None:
+        raise FileExistsError(f'{output} 已经有东西，不覆盖。换一个输出文件夹，或先把旧的挪走。')
+    aside = output.with_name(f'{output.name}-旧版检测结果-预处理{made}')
+    while aside.exists(): aside = aside.with_name(aside.name + '-')
+    output.rename(aside)
+    return f'这个文件夹里的检测结果来自旧版的预处理（第 {made} 版），不能用；已挪到 {aside.name}，重新检测。'
+
+
 def detect(recording, output, model, *, sample_step=3, conf=DEFAULT_CONF, minimum=40., max_det=MAX_DET):
-    """Detection over the sampled scene frames; detections.jsonl and a small summary go into ``output``."""
+    """Detection over the sampled scene frames; detections.jsonl and a small summary go into ``output``.
+    A folder that already holds detections made this way is left alone (an error says so); one made the
+    old way is put aside under a new name and detected again (:func:`make_room`)."""
     recording, output = Path(recording), Path(output)
     if not Path(model).is_file():
         raise ValueError(f'没有找到检测模型 {model}。models 文件夹里要有 {MODEL_NAME}（见 models/README.md），或者用 --model 指定别的地方。')
@@ -244,6 +344,8 @@ def detect(recording, output, model, *, sample_step=3, conf=DEFAULT_CONF, minimu
     scenes_dict = {record.frame: record for record in scenes}
     origin = scenes[0].host_batch_us
     picks = list(range(0, len(scenes), sample_step))
+    said = make_room(output)
+    if said: print(said, flush=True)
     output.mkdir(parents=True, exist_ok=False)
     began = time.perf_counter()
     samples, times, forward = [], [], []
@@ -258,17 +360,23 @@ def detect(recording, output, model, *, sample_step=3, conf=DEFAULT_CONF, minimu
             samples.append({'frame': frame, 't': (scenes_dict[frame].host_batch_us - origin) / 1e6, 'boxes': kept})
             if number % 20 == 0 or number == len(picks):
                 print(f'progress objects {number} {len(picks)}', flush=True)
-    tracked = stitch(track(samples))
+    tracked = settle_classes(stitch(track(samples)))
     with (output / 'detections.jsonl').open('w', encoding='utf8') as f:
         for sample in tracked:
             f.write(json.dumps(sample, ensure_ascii=False) + '\n')
     ids = {box['id'] for sample in tracked for box in sample['boxes']}
+    renamed = {box['id'] for sample in tracked for box in sample['boxes'] if box.get('votes')}
     summary = {'model': str(model), 'model_sha256': digest(Path(model)), 'classes': len(CLASSES),
-               'sample_step': sample_step, 'conf': conf, 'min_box_px': minimum, 'max_det': max_det,
-               'persist_samples': PERSIST, 'gap_samples': GAP_SAMPLES, 'frames_sampled': len(samples),
+               'preprocess': PREPROCESS,
+               'input': f'RGB, 0–1 (divided by 255), letterbox {INPUT}, centred, filled with 114',
+               'opencv': cv2.__version__, 'threads_each': THREADS_EACH, 'workers': worker_count(),
+               'sample_step': sample_step, 'conf': conf, 'nms_iou': NMS_IOU, 'min_box_px': minimum, 'max_det': max_det,
+               'persist_samples': PERSIST, 'gap_samples': GAP_SAMPLES,
+               'class_rule': 'one class per identity: the class most of its boxes had; boxes carry the votes when the detector disagreed',
+               'match_us': MATCH_US, 'frames_sampled': len(samples),
                'forward_ms_median': round(float(np.median(forward)), 1) if forward else None,
                'step_seconds': round((scenes[picks[1]].host_batch_us - scenes[picks[0]].host_batch_us) / 1e6, 3) if len(picks) > 1 else None,
-               'tracks_confirmed': len(ids), 'seconds': round(time.perf_counter() - began, 1),
+               'tracks_confirmed': len(ids), 'tracks_renamed_by_detector': len(renamed), 'seconds': round(time.perf_counter() - began, 1),
                'note': 'boxes are scene pixels of this recording; ids are only meaningful within this file'}
     dump_json(output / 'detections_summary.json', summary)
     print(json.dumps({'output': str(output), 'samples': len(samples), 'tracks': len(ids)}, ensure_ascii=False))
@@ -289,12 +397,13 @@ def _marker(image, xy, status, preview_scale):
     return colour
 
 
-def _box(image, box, scale):
+def _box(image, box, scale, thin=False):
     """One detected object: its rectangle, and its class and number on a filled strip, so that the name
     stays readable over anything that is behind it. The strip sits above the box, or inside its top edge
-    when the box touches the top of the picture."""
+    when the box touches the top of the picture. ``thin``: the box comes from a detection more than
+    ``MATCH_US`` old, so it is drawn with a thin line."""
     x0, y0, x1, y1 = [int(round(v * scale[k % 2])) for k, v in enumerate(box['xyxy'])]
-    cv2.rectangle(image, (x0, y0), (x1, y1), GREEN, 2, cv2.LINE_AA)
+    cv2.rectangle(image, (x0, y0), (x1, y1), GREEN, 1 if thin else 2, cv2.LINE_AA)
     text = f"{box['class']} #{box['id']}"
     (width, height), base = cv2.getTextSize(text, 0, .55, 1)
     left = max(0, min(x0, image.shape[1] - width - 6))
@@ -323,7 +432,7 @@ def video(recording, eye_run, mapping_path, detections_dir, output, *, start_s=N
     writer = cv2.VideoWriter(str(output / VIDEO_NAME), cv2.VideoWriter_fourcc(*'mp4v'), 30., (WIDTH, HEIGHT))
     if not writer.isOpened(): raise RuntimeError('Cannot encode the annotated video')
     previews = sorted({min(count - 1, int(count * f)) for f in (.2, .5, .7, .9)})
-    counts = Counter(); drawn_boxes = 0; last_boxes = []
+    counts = Counter(); drawn_boxes = 0; thin_boxes = 0
     try:
         with (recording / 'environment.mjpeg').open('rb') as stream:
             for i in range(count):
@@ -333,16 +442,17 @@ def video(recording, eye_run, mapping_path, detections_dir, output, *, start_s=N
                 image = cv2.imdecode(np.frombuffer(data, np.uint8), 1)
                 if image is None: raise ValueError(f'Cannot decode scene {scene.frame}')
                 cached = cv2.resize(image, (WIDTH, SCENE_HEIGHT))
-                j = bisect_right(det_times, moment) - 1
-                if j >= 0:
-                    boxes = detections[j]['boxes']
-                else:
-                    boxes = []
-                drawn = 0
+                # The boxes of the detection sample nearest in time, as the metrics take them; a box older than
+                # MATCH_US is drawn thin, one older than TTL_US is not drawn at all.
+                j = nearest_sample(det_times, moment)
+                age = abs(moment - det_times[j]) if j is not None else None
+                boxes = detections[j]['boxes'] if age is not None and age <= TTL_US else []
+                drawn = thin = 0
                 for box in boxes:
-                    _box(cached, box, scale)
-                    drawn += 1
-                drawn_boxes += drawn
+                    stale = age > MATCH_US
+                    _box(cached, box, scale, thin=stale)
+                    drawn += 1; thin += stale
+                drawn_boxes += drawn; thin_boxes += thin
                 k = bisect_right(eye_times, moment) - 1
                 if k >= 0:
                     row = mapped[k]
@@ -354,8 +464,8 @@ def video(recording, eye_run, mapping_path, detections_dir, output, *, start_s=N
                 frame = np.full((HEIGHT, WIDTH, 3), (18, 18, 18), np.uint8)
                 frame[:SCENE_HEIGHT] = cached
                 cv2.putText(frame, 'OBJECT DETECTION + GAZE (for checking the detector)', (TEXT_X, SCENE_HEIGHT + 30), 0, .65, (240, 240, 240), 1, cv2.LINE_AA)
-                cv2.putText(frame, 'Green box: detected object | Circle: gaze (dashed = extrapolated)', (TEXT_X, SCENE_HEIGHT + 56), 0, .6, GREEN, 1, cv2.LINE_AA)
-                cv2.putText(frame, f"t={i / 30.:.2f}s | {drawn} boxes shown", (TEXT_X, SCENE_HEIGHT + 82), 0, .6, (220, 220, 220), 1, cv2.LINE_AA)
+                cv2.putText(frame, 'Green box: detected object (thin = more than 50 ms old) | Circle: gaze (dashed = extrapolated)', (TEXT_X, SCENE_HEIGHT + 56), 0, .6, GREEN, 1, cv2.LINE_AA)
+                cv2.putText(frame, f"t={i / 30.:.2f}s | {drawn} boxes shown" + (f' ({thin} thin)' if thin else ''), (TEXT_X, SCENE_HEIGHT + 82), 0, .6, (220, 220, 220), 1, cv2.LINE_AA)
                 writer.write(frame)
                 if i % 30 == 0 or i + 1 == count: print(f'progress objects-video {i + 1} {count}', flush=True)
                 if i in previews: write_image(output / f'preview_objects_{i // 30:02d}s.jpg', frame, 92)
@@ -364,7 +474,9 @@ def video(recording, eye_run, mapping_path, detections_dir, output, *, start_s=N
     dump_json(output / 'object_video_summary.json', {
         'video': VIDEO_NAME, 'output_frames': count, 'size_px': [WIDTH, HEIGHT],
         'range_seconds': [start_s, end_s], 'gaze_marker_frames': dict(counts), 'mean_boxes_per_frame': round(drawn_boxes / max(count, 1), 2),
-        'detections': str(detections_dir), 'note': 'boxes latched from the nearest earlier detection sample (about ten a second)'})
+        'thin_boxes': thin_boxes, 'detections': str(detections_dir),
+        'note': 'boxes come from the detection sample nearest in time (about ten a second), as in the metrics; '
+                'a box more than 50 ms old is drawn thin, one more than 150 ms old is not drawn'})
 
 
 def main():

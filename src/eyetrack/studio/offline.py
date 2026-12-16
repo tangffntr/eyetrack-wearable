@@ -386,12 +386,16 @@ class OfflineJob:
         if not model.is_file():
             self._stage(STAGE_OBJECTS, 1., None); self._set(objects_state='no_model')
             self.note(f'没有找到检测模型 models\\{objects_module.MODEL_NAME}（见 models\\README.md），跳过目标检测，指标照常。'); return
-        if (self.output / 'objects' / 'detections_summary.json').is_file():
-            self._stage(STAGE_OBJECTS, 1., None); self._set(objects_state='detected'); self.note('目标检测已经有结果，不重跑。'); return
+        folder = self.output / 'objects'
+        if (folder / 'detections_summary.json').is_file():
+            if objects_module.current(folder):
+                self._stage(STAGE_OBJECTS, 1., None); self._set(objects_state='detected'); self.note('目标检测已经有结果，不重跑。'); return
+            # 结果在，但是旧版程序做的（那时输入没有除以 255，框基本不对）：detect 会把它挪到一边，重新检测
+            self.note('目标检测的结果来自旧版程序，不能用，重新检测；旧结果挪到一边留底。')
         def parsed(line):
             m = OBJECT_PROGRESS.match(line)
             if m: self._stage(STAGE_OBJECTS, int(m[1]) / max(1, int(m[2])), f'目标检测：{int(m[1]) * 100 // max(1, int(m[2]))}%')
-        for _ in self._run(['-m', 'eyetrack.objects', 'detect', '--recording', str(self.recording), '--output', str(self.output / 'objects')], (parsed,)): pass
+        for _ in self._run(['-m', 'eyetrack.objects', 'detect', '--recording', str(self.recording), '--output', str(folder)], (parsed,)): pass
         self._stage(STAGE_OBJECTS, 1., None); self._set(objects_state='detected')
 
     def _metrics(self, start=None, end=None):
@@ -403,7 +407,8 @@ class OfflineJob:
                      '--mapping', str(mapping), '--output', str(self.output / 'metrics')]
         if start is not None: arguments += ['--start', f'{start:g}']
         if end is not None: arguments += ['--end', f'{end:g}']
-        if (self.output / 'objects' / 'detections.jsonl').is_file(): arguments += ['--objects', str(self.output / 'objects')]
+        if (self.output / 'objects' / 'detections.jsonl').is_file() and objects_module.current(self.output / 'objects'):
+            arguments += ['--objects', str(self.output / 'objects')]
         for _ in self._run(arguments): pass
         self.metrics_range = [start, end]
         self._stage(STAGE_METRICS, 1., None)
@@ -420,11 +425,14 @@ class OfflineJob:
                     'fix_time_share': (summary.get('fixations') or {}).get('time_share'),
                     'saccades': (summary.get('saccades') or {}).get('count'),
                     'mean_saccade_px': (summary.get('saccades') or {}).get('mean_amplitude_px'),
+                    'gaps': (summary.get('gaps') or {}).get('count'),
                     'blinks_per_minute': (summary.get('blinks') or {}).get('per_minute'),
                     'gaze_valid_rate': quality.get('gaze_valid_rate'), 'support_share': quality.get('support_share'),
                     'levels': quality.get('levels'), 'pupil_mean_px': (summary.get('pupil') or {}).get('mean_px'),
-                    'objects': summary.get('objects'), 'excel': (self.output / 'metrics' / WORKBOOK_NAME).is_file()}
-        self._set(result=dict(self.result, metrics=headline, metrics_range=self.metrics_range))
+                    'objects': summary.get('objects'), 'objects_ignored': summary.get('objects_ignored'),
+                    'excel': (self.output / 'metrics' / WORKBOOK_NAME).is_file()}
+        self._set(result=dict(self.result, metrics=headline, metrics_range=self.metrics_range),
+                  objects_state='outdated' if summary.get('objects_ignored') and self.objects_state == 'detected' else self.objects_state)
 
     def _beside(self):
         """The calibration step while the eye samples are found, in a thread of its own."""
@@ -612,7 +620,7 @@ class OfflineJob:
             object_warning = None
             if getattr(self, 'include_objects_video', True):
                 # The overlay video needs the detections; when there are none, the page says why they are missing.
-                if self.objects_state == 'detected' and (self.output / 'objects' / 'detections.jsonl').is_file():
+                if self.objects_state == 'detected' and objects_module.current(self.output / 'objects'):
                     try: self._render_object_video(videos)
                     except JobError as error:
                         if self.cancelled or self.halt.is_set(): raise
@@ -620,7 +628,8 @@ class OfflineJob:
                         self.note(object_warning)
                 else:
                     object_warning = {'off': '没有生成目标检测叠加视频：这次分析没有勾选“识别画面里的目标”。勾上后再点一次“分析录像”。',
-                                      'no_model': f'没有生成目标检测叠加视频：models 文件夹里没有检测模型 {objects_module.MODEL_NAME}（见 models\\README.md），这次分析没有做目标检测。'}.get(
+                                      'no_model': f'没有生成目标检测叠加视频：models 文件夹里没有检测模型 {objects_module.MODEL_NAME}（见 models\\README.md），这次分析没有做目标检测。',
+                                      'outdated': '没有生成目标检测叠加视频：这次的目标检测结果来自旧版程序（那时输入没有除以 255），不能用。重新点一次“分析录像”会重做检测。'}.get(
                                           self.objects_state, '没有生成目标检测叠加视频：这次分析没有目标检测的结果。')
                     self.note(object_warning)
             self._stage(STAGE_VIDEOS, .96, '转成浏览器能播放的格式…'); self._transcode(videos)
@@ -630,9 +639,15 @@ class OfflineJob:
             # 任务段变了的话，指标按新的范围重算一遍（几秒钟），页面上看到的数字跟着视频走
             if self.metrics_range != [start, end] and (self.output / 'metrics' / 'summary.json').is_file():
                 self._stage(STAGE_VIDEOS, .98, '按新的任务段重算眼动指标…')
-                self._metrics(start, end)
-                self._attach_metrics()
-                self.note(f'指标已按任务段 {start:g}–{"结尾" if end is None else f"{end:g}"} 秒重算。')
+                try:
+                    self._metrics(start, end)
+                    self._attach_metrics()
+                    self.note(f'指标已按任务段 {start:g}–{"结尾" if end is None else f"{end:g}"} 秒重算。')
+                except JobError as error:
+                    # 视频已经生成：指标算不出来不算整件事失败，指标还是上一个任务段的，页面上写着它的范围
+                    if self.cancelled or self.halt.is_set(): raise
+                    self.progress[STAGE_METRICS] = 1
+                    self.note(f'新的任务段算不了眼动指标，指标还是上一次的：{error}')
             self._stage(STAGE_VIDEOS, 1., None); self._set(detail=f'{len(outputs)} 个视频已生成。')
         except JobError as error: self._fail(str(error))
         except Exception as error: self._fail(f'生成视频时出错：{type(error).__name__}: {error}')

@@ -169,6 +169,7 @@
         self.timelineSpans.appendChild(rect);
       }
     });
+    (d.gaps || []).forEach(function (g) { bandRect(rowsY.sac, g[0], g[1], '#a08c74'); });      // not a saccade: the way is not in the data
     d.saccades.forEach(function (s) { bandRect(rowsY.sac, s[0], s[1], '#f28e2b'); });
     var colours = { blink: '#e15759', loss: '#9c9c9c', no_eyes: '#b04a4a' };
     d.stretches.forEach(function (s) { bandRect(rowsY.blink, s[0], s[1], colours[s[2]] || '#999'); });
@@ -191,12 +192,12 @@
       label.textContent = t.toFixed(1) + ' s';
     }
     var legend = el('div', { class: 'legend' }, panel);
-    [['#6ea8dc', '有效注视点'], ['#59a14f', '注视'], ['#f28e2b', '扫视'], ['#e15759', '眨眼（疑似）'], ['#9c9c9c', '信号丢失'], ['#b04a4a', '未见眼睛']].forEach(function (item) {
+    [['#6ea8dc', '有效注视点'], ['#59a14f', '注视'], ['#f28e2b', '扫视'], ['#a08c74', '不可观测间隔'], ['#e15759', '眨眼（疑似）'], ['#9c9c9c', '信号丢失'], ['#b04a4a', '未见眼睛']].forEach(function (item) {
       var line = el('span', {}, legend);
       el('i', { style: 'background:' + item[0] }, line);
       line.appendChild(document.createTextNode(item[1]));
     });
-    el('div', { class: 'note', text: '第四行里瞳孔消失 0.4–2 秒按信号丢失画，更长的按未见眼睛画。' }, panel);
+    el('div', { class: 'note', text: '第三行里，两个注视之间不算扫视的间隔（眨眼、低头、出画，眼睛怎么动的不在数据里）画成灰色。第四行里瞳孔消失 0.4–2 秒按信号丢失画，更长的按未见眼睛画。' }, panel);
   };
 
   Dashboard.prototype.drawDistributions = function (grid) {
@@ -249,7 +250,14 @@
   Dashboard.prototype.drawObjects = function (wrap) {
     var self = this, objects = this.data.objects, panel = el('div', { class: 'panel' }, wrap);
     el('h3', { text: '目标兴趣' }, panel);
-    el('p', { class: 'sub', text: '检出目标 ' + objects.objects_seen + ' 个，其中被注视过 ' + objects.objects_looked + ' 个；落在目标里的注视时间占全部注视时间的 ' + pct(objects.time_share) + '。' }, panel);
+    el('p', { class: 'sub', text: '检出目标 ' + objects.objects_seen + ' 个，其中被注视过 ' + objects.objects_looked + ' 个；落在目标里的注视时间占全部注视时间的 ' + pct(objects.time_share) +
+      (objects.coverage == null ? '' : '；有检测结果的时间占有效注视点的 ' + pct(objects.coverage)) + '。' }, panel);
+    var elsewhere = Object.keys(objects.elsewhere || {}).filter(function (kind) { return objects.elsewhere[kind] > 0; });
+    if (elsewhere.length) {
+      var why = { no_detection: '没有检测结果', not_in_a_box: '注视点不在任何检出目标的框里', few_hits: '落在同一个框里的采样点太少' };
+      el('p', { class: 'sub', text: '没有落到目标上的注视时间：' + elsewhere.map(function (kind) { return (why[kind] || kind) + ' ' + objects.elsewhere[kind] + ' 毫秒'; }).join('，') +
+        '。一段注视要过半的采样点落在同一个框里才算看了它。' }, panel);
+    }
     if (!objects.rows.length) { el('div', { class: 'empty', text: '任务段里没有注视落在检出目标上。' }, panel); }
     else {
       var scroll = el('div', { class: 'scrollbox' }, panel);
@@ -357,7 +365,8 @@
 
   Dashboard.prototype.drawFoot = function (wrap) {
     el('p', { class: 'sub', text: '口径：注视 = 注视点在画面里 ' + this.data.meta.params.radius_px + ' 像素内持续至少 ' +
-      this.data.meta.params.min_fixation_ms + ' 毫秒；扫视幅度、时长和峰值速度来自相邻注视之间；眨眼按瞳孔消失 ' +
+      this.data.meta.params.min_fixation_ms + ' 毫秒；扫视是相邻注视之间 ' + (this.data.meta.params.saccade_max_ms || 150) + ' 毫秒以内、且多数采样点有注视点的间隔，' +
+      '更长的或多数采样点没有注视点的间隔算不可观测间隔，不计入扫视；眨眼按瞳孔消失 ' +
       this.data.meta.params.blink_min_ms + '–' + this.data.meta.params.blink_max_ms + ' 毫秒数，是疑似事件。位置是场景画面的像素，没有换算成角度。' }, wrap);
     if (this.data.excel && !this.options.api) el('p', { class: 'sub', text: 'Excel 工作簿：' + esc(this.data.excel) + '，和这个页面在同一个文件夹（逐帧眼动数据和各项指标，范围和这份大屏一致）。' }, wrap);
   };

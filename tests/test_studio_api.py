@@ -156,7 +156,9 @@ def test_capture_streams_check_calibration_and_preview_on_the_synthetic_wearer(c
     assert console.post('/api/live/calibration/cancel', {'token': began['token']}) == {'ok': True}   # too late to cancel: the result stands
     status = console.until(lambda s: s['calibration']['state'] == 'done' and s['active_mapping'] == s['calibration']['folder'])   # announced by the background check
     assert status['calibration']['state'] == 'done' and status['calibration']['result']['fit_points'] == 9
-    assert status['calibration']['result']['held_out']['samples'] == 4
+    # The held-out target is shown in real time and the frames that fall into its window depend on the machine's load:
+    # in full test runs three came instead of four (2026-12-14, 2026-12-15), while the calibration itself was fine.
+    assert status['calibration']['result']['held_out']['samples'] >= 3
     saved = console.get('/api/live/calibrations')
     assert [s['folder'] for s in saved] == [status['calibration']['folder']] and saved[0]['held_out_median'] is not None
     mapped = console.stream('/stream/gaze', 1.5)
@@ -194,6 +196,49 @@ def test_capture_streams_check_calibration_and_preview_on_the_synthetic_wearer(c
     assert console.post('/api/live/stop') == {'ok': True}
     with pytest.raises(urllib.error.HTTPError): console.get('/stream/scene')
     assert console.status()['record'] is False                                 # the switch is back to off, as it started
+
+
+def test_stopping_the_capture_while_a_recording_is_on_ends_the_recording(console):
+    """Until 2026-12-16 this stopped half-way: the recorder was never stopped, the cameras stayed busy in the
+    background and the recording was not written to its end."""
+    assert console.post('/api/live/start', {})['ok'] is True
+    console.until(lambda s: s['capture']['eye_fps'] > 30)
+    assert console.post('/api/live/settings', {'record': True})['message'].startswith('开始录像')
+    status = console.until(lambda s: s['record'] and s['recording'])
+    folder = console.studio.root / 'recordings' / status['recording']
+    time.sleep(1.)
+    assert console.post('/api/live/stop') == {'ok': True}
+    status = console.status()
+    assert status['capture']['running'] is False and status['recording'] is None and status['record'] is True      # the switch stays as it was
+    assert (folder / 'eye.mjpeg').stat().st_size > 1000 and (folder / 'diagnostics.txt').is_file()
+    assert any('停止采集，录像写完' in line for line in status['log']) and not any('后台检查出错' in line for line in status['log'])
+    with pytest.raises(urllib.error.HTTPError): console.get('/stream/scene')
+    assert console.post('/api/live/stop') == {'ok': True}                                                 # stopping twice is all right
+    # started again at once, the switch still on: the second recording gets a folder of its own
+    assert console.post('/api/live/start', {})['ok'] is True
+    status = console.until(lambda s: s['recording'])
+    again = console.studio.root / 'recordings' / status['recording']
+    assert again != folder and console.status()['record'] is True
+    assert console.post('/api/live/settings', {'record': False})['message'] == '录像已关闭。'
+    assert (again / 'diagnostics.txt').is_file()
+    assert console.post('/api/live/stop') == {'ok': True}
+
+
+def test_a_camera_that_dies_while_a_recording_is_on_still_ends_the_recording(console):
+    """The background check stops the capture when a camera dies; with the record switch on that used to fail in
+    the background the same way, every quarter of a second, and nothing was ever stopped."""
+    assert console.post('/api/live/start', {})['ok'] is True
+    console.until(lambda s: s['capture']['eye_fps'] > 30)
+    assert console.post('/api/live/settings', {'record': True})['message'].startswith('开始录像')
+    status = console.until(lambda s: s['recording'])
+    folder = console.studio.root / 'recordings' / status['recording']
+    scene = console.studio.capture.scene
+    scene.error = 'the camera is gone'                   # pretend the scene camera died, and its thread ended with it
+    scene.stop()
+    status = console.until(lambda s: not s['capture']['running'] and s['recording'] is None)
+    assert (folder / 'diagnostics.txt').is_file() and any('采集中断' in line for line in status['log'])
+    assert not any('后台检查出错' in line for line in status['log'])
+    assert console.post('/api/live/stop') == {'ok': True}
 
 
 def test_offline_endpoints_say_what_is_wrong_and_a_video_is_sent_in_pieces(console, tmp_path):

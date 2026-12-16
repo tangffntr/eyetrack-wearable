@@ -119,10 +119,15 @@ class Studio:
         return {'ok': True}
 
     def stop_capture(self):
-        capture, self.capture = self.capture, None
+        """Stop everything, the recorder first, so that a recording that is on is written to its end before
+        the frames stop coming. Stopping twice is all right. (Until 2026-12-16 this failed half-way when the
+        record switch was on — the recorder was never stopped and the cameras stayed busy — because the
+        recorder was asked for through ``self.capture`` after that had been cleared.)"""
+        capture = self.capture
         if not capture: return {'ok': True}
         if self.calibration: self.calibration.cancel()
-        if self.record: self._record_stop('停止采集')
+        if self.record: self._record_stop('停止采集', capture)
+        self.capture = None
         capture.stop(); self.checking = False; self.synthetic = None
         self.note('停止采集')
         return {'ok': True}
@@ -195,12 +200,16 @@ class Studio:
 
     # ---------- the record switch and the bubble settings ----------
     def _record_start(self):
-        folder = self.root / 'recordings' / f'Live-dual-{time.strftime("%Y%m%d-%H%M%S")}'
+        base = f'Live-dual-{time.strftime("%Y%m%d-%H%M%S")}'
+        folder, number = self.root / 'recordings' / base, 2
+        while folder.exists(): folder = self.root / 'recordings' / f'{base}-{number}'; number += 1      # started twice within a second
         self.capture.set_record(True, folder); self.recording = folder
         self.note(f'开始录像：recordings\\{folder.name}')
 
-    def _record_stop(self, reason):
-        summary = self.capture.set_record(False)
+    def _record_stop(self, reason, capture=None):
+        """End the recording that ``capture`` is making (the one running now when none is given)."""
+        capture = self.capture if capture is None else capture
+        summary = capture.set_record(False) if capture else None
         if summary: self.note(f'{reason}，录像写完：recordings\\{Path(summary["folder"]).name}（眼相机 {summary["eye"]["frames"]} 帧，场景相机 {summary["scene"]["frames"]} 帧）')
         self.recording = None
 

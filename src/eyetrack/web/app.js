@@ -538,8 +538,9 @@
     // 目标检测叠加视频要有检测结果才生成得了：这次没有做目标检测时，说清楚原因
     $('objectVideo').disabled = !ready || o.objects_state !== 'detected';
     set('objectVideoNote', o.objects_state === 'no_model' ? '这次分析没有做目标检测：models 文件夹里没有检测模型（见 models\\README.md），所以生成不了目标检测叠加视频。指标和其余视频照常。'
-      : o.objects_state === 'off' ? '这次分析没有勾选“识别画面里的目标”，没有目标检测的结果，生成不了目标检测叠加视频。勾上后再点一次“分析录像”。' : null);
-    show('objectVideoNote', o.objects_state === 'no_model' || o.objects_state === 'off');
+      : o.objects_state === 'off' ? '这次分析没有勾选“识别画面里的目标”，没有目标检测的结果，生成不了目标检测叠加视频。勾上后再点一次“分析录像”。'
+      : o.objects_state === 'outdated' ? '这次的目标检测结果来自旧版程序（那时输入没有除以 255），不能用，所以没有目标兴趣，也生成不了目标检测叠加视频。重新点一次“分析录像”会重做检测。' : null);
+    show('objectVideoNote', o.objects_state === 'no_model' || o.objects_state === 'off' || o.objects_state === 'outdated');
     if (o.result && off.key !== o.output) {                      // 新的一份分析结果：填入建议的任务段起点
       off.key = o.output;
       $('gazeStart').value = o.result.gaze_start == null ? '0' : o.result.gaze_start; $('gazeEnd').value = '';
@@ -577,6 +578,7 @@
       var items = [['时长', metrics.duration_s, ' 秒'], ['注视', metrics.fixations, ' 次'], ['平均注视时长', metrics.mean_fixation_ms, ' 毫秒'],
                    ['注视时间占比', metrics.fix_time_share == null ? null : Math.round(metrics.fix_time_share * 100) + '%', ''],
                    ['扫视', metrics.saccades, ' 次'], ['平均扫视幅度', metrics.mean_saccade_px, ' 像素'],
+                   ['不可观测间隔', metrics.gaps, ' 段'],
                    ['眨眼率（疑似）', metrics.blinks_per_minute, ' 次/分'],
                    ['注视有效率', metrics.gaze_valid_rate == null ? null : Math.round(metrics.gaze_valid_rate * 100) + '%', ''],
                    ['瞳孔大小', metrics.pupil_mean_px, ' 像素']];
@@ -587,7 +589,8 @@
       var range = metrics.range || [];
       $('metricsNote').textContent = '任务段 ' + range[0] + '–' + range[1] + ' 秒。指标的口径和完整列表在“数据大屏”里；改了任务段再点“生成视频”，指标会按新范围重算。' +
         (metrics.excel ? ' 点“导出 Excel”得到每一个眼帧的眼动数据和各项指标（同一个文件在 metrics 文件夹里，名为 眼动数据.xlsx）。' : '') +
-        (metrics.objects && metrics.objects.seen ? ' 检出目标 ' + metrics.objects.seen + ' 个，被注视过 ' + metrics.objects.looked + ' 个。' : '');
+        (metrics.objects && metrics.objects.seen ? ' 检出目标 ' + metrics.objects.seen + ' 个，被注视过 ' + metrics.objects.looked + ' 个。' : '') +
+        (metrics.objects_ignored ? ' ' + metrics.objects_ignored : '');
     } else {
       figures.innerHTML = '';
       $('metricsNote').textContent = '这次分析没有眼动指标（旧的结果）。重新点一次“分析录像”即可。';
