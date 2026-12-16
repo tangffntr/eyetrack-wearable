@@ -226,3 +226,16 @@ def test_the_video_marker_draws_in_both_styles():
     assert colour == (0, 230, 255) and image[240 - 17, 427].max() > 0          # something was drawn around the point
     colour = _marker(image, (640., 360.), 'extrapolated', np.array([2 / 3, 2 / 3]))
     assert colour == (0, 140, 255)
+
+
+def test_the_object_video_names_its_lines_in_chinese_and_leaves_the_picture_alone():
+    """The text under the picture is Chinese; the names on the boxes (English class, number) are not this
+    function's and stay as the detector gives them."""
+    from eyetrack.objects import _caption, video_caption
+    assert video_caption(45, 3, 1) == ('目标检测 + 注视点（用来核对检测器）',
+                                        '绿框：检出的物体（细线 = 检测结果是 50 毫秒以前的）｜ 圆圈：注视点（虚线 = 外推）',
+                                        't=1.50 秒 ｜ 画出 3 个框（其中 1 个是细线）')
+    assert video_caption(0, 0, 0)[2] == 't=0.00 秒 ｜ 画出 0 个框'
+    frame = np.zeros((844, 1280, 3), np.uint8)
+    _caption(frame, 0, 2, 0)
+    assert not frame[:720].any() and not frame[818:].any()      # the picture, and the band below the third line, are not touched

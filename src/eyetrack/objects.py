@@ -33,6 +33,7 @@ from .apply_calibration import DRAWN, WIDTH, SCENE_HEIGHT, HEIGHT, TEXT_X, load_
 from .cli import dump_json, digest
 from .parallel import _end_with_parent, allow_pool, pipelined, worker_count
 from .recording import read_index, read_jpeg, write_image
+from .zh import Captions
 
 MODEL_NAME = 'yolo11n.onnx'
 INPUT = 640
@@ -413,6 +414,25 @@ def _box(image, box, scale, thin=False):
     cv2.putText(image, text, (left + 2, top + height + 3), 0, .55, (0, 0, 0), 1, cv2.LINE_AA)
 
 
+def video_caption(i, drawn, thin):
+    """The three lines under the picture of the object video, in Chinese. The names on the boxes stay
+    as the detector gives them: the English class and the object's number."""
+    shown = f'画出 {drawn} 个框' + (f'（其中 {thin} 个是细线）' if thin else '')
+    return ('目标检测 + 注视点（用来核对检测器）',
+            f'绿框：检出的物体（细线 = 检测结果是 {MATCH_US // 1000} 毫秒以前的）｜ 圆圈：注视点（虚线 = 外推）',
+            f't={i / 30.:.2f} 秒 ｜ {shown}')
+
+
+def _caption(frame, i, drawn, thin):
+    """The three lines of :func:`video_caption` in the band under the picture; the picture itself is not touched."""
+    title, legend, line = video_caption(i, drawn, thin)
+    c = Captions(frame)
+    c.text(title, (TEXT_X, SCENE_HEIGHT + 10), 19, (240, 240, 240), bold=True)
+    c.text(legend, (TEXT_X, SCENE_HEIGHT + 40), 17, GREEN)
+    c.text(line, (TEXT_X, SCENE_HEIGHT + 70), 17, (220, 220, 220))
+    c.close()
+
+
 def video(recording, eye_run, mapping_path, detections_dir, output, *, start_s=None, end_s=None):
     """目标检测叠加视频（05）：把识别出的物体框出来（类别和编号），加上注视点，画在整段录像上，供核对检测的效果。"""
     recording, output = Path(recording), Path(output)
@@ -463,9 +483,7 @@ def video(recording, eye_run, mapping_path, detections_dir, output, *, start_s=N
                 else: counts['before_first_sample'] += 1
                 frame = np.full((HEIGHT, WIDTH, 3), (18, 18, 18), np.uint8)
                 frame[:SCENE_HEIGHT] = cached
-                cv2.putText(frame, 'OBJECT DETECTION + GAZE (for checking the detector)', (TEXT_X, SCENE_HEIGHT + 30), 0, .65, (240, 240, 240), 1, cv2.LINE_AA)
-                cv2.putText(frame, 'Green box: detected object (thin = more than 50 ms old) | Circle: gaze (dashed = extrapolated)', (TEXT_X, SCENE_HEIGHT + 56), 0, .6, GREEN, 1, cv2.LINE_AA)
-                cv2.putText(frame, f"t={i / 30.:.2f}s | {drawn} boxes shown" + (f' ({thin} thin)' if thin else ''), (TEXT_X, SCENE_HEIGHT + 82), 0, .6, (220, 220, 220), 1, cv2.LINE_AA)
+                _caption(frame, i, drawn, thin)
                 writer.write(frame)
                 if i % 30 == 0 or i + 1 == count: print(f'progress objects-video {i + 1} {count}', flush=True)
                 if i in previews: write_image(output / f'preview_objects_{i // 30:02d}s.jpg', frame, 92)

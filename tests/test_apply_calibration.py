@@ -121,3 +121,35 @@ def test_render_range_keeps_original_samples_and_frame_count(tmp_path):
     assert [float(r['scene_relative_s']) for r in assoc]==pytest.approx([.066,.099])
     with pytest.raises(ValueError,match='fewer than two'):
         render(tmp_path,eye,eyes,scenes,mapped,model,out,video='none.mp4',title='t',legend='l',footer='f',start_s=.2)
+
+
+def test_the_status_line_in_both_languages():
+    from eyetrack.apply_calibration import status_line,status_line_zh
+    # the English diagnostic overlays keep their line, the target's role and code included
+    assert status_line(30,'extrapolated',190000,'fit','C3')=='fit C3 | t=1.00s | extrapolated | host delta +190.00ms'
+    assert status_line(30,'out_of_scene',-13000)=='t=1.00s | out_of_scene | host delta -13.00ms'
+    # the console's 标定验证叠加视频 names the segment and the status in Chinese and keeps the code
+    assert status_line_zh(30,'mapped_in_support',2650,'validation_repeated_center','V5')=='检验点（重看中心） V5 ｜ t=1.00 秒 ｜ 标定范围内 ｜ 眼帧时间差 +2.65 毫秒'
+    assert status_line_zh(0,'extrapolated',0,'fit','C1')=='拟合点 C1 ｜ t=0.00 秒 ｜ 外推 ｜ 眼帧时间差 +0.00 毫秒'
+    assert status_line_zh(0,'time_uncertain',30000,'something_new','X9')=='something_new X9 ｜ t=0.00 秒 ｜ 眼帧与场景帧时间差过大 ｜ 眼帧时间差 +30.00 毫秒'
+    assert status_line_zh(0,'low_confidence',0).startswith('t=0.00 秒 ｜ 置信度低（low_confidence）')
+
+
+def test_the_chinese_captions_sit_in_the_band_under_the_picture(tmp_path):
+    import cv2
+    from eyetrack.apply_calibration import INSET,SCENE_HEIGHT
+    eyes,scenes=write_recording(tmp_path,[1000,34000,67000],[1000+k*8000 for k in range(17)])
+    model,rows=example();model['output_scale']=[64.,48.];model['coefficients']=[[0.,0.],[0.,0.],[0.,0.]]
+    hull=support_hull(model,rows)
+    eye=[eye_row(r.frame,r.host_batch_us) for r in eyes]
+    out=tmp_path/'out';out.mkdir()
+    mapped,_=map_eye_samples(model,hull,eye,out/'gaze.csv')
+    segments=[{'start_host_us':scenes[0].host_batch_us,'end_host_us':scenes[-1].host_batch_us,'role':'validation_unseen','target_id':'V2'}]
+    render(tmp_path,eye,eyes,scenes,mapped,model,out,video='zh.mp4',title='标定验证',legend='橙色虚线圈',footer='4 点仿射拟合。',segments=segments,chinese=True)
+    cap=cv2.VideoCapture(str(out/'zh.mp4'));ok,image=cap.read();cap.release()
+    assert ok and image.shape==(844,1280,3)
+    band=image[SCENE_HEIGHT:]
+    # four lines, one under the other, to the right of the eye inset; nothing below the last one
+    # (the dark background of the band comes back from the video as values near 18, not as zero)
+    for top,bottom in ((8,30),(34,56),(60,82),(88,108)):assert band[top:bottom,INSET[0]:].max()>200
+    assert band[112:,INSET[0]:].max()<60

@@ -13,6 +13,7 @@ from .cli import digest,dump_json
 from .mapping import predict
 from .recording import read_index,read_jpeg,audit_index,write_image
 from .scene_demo import nearest_index
+from .zh import Captions,KIND_ZH,mapping_status_zh
 
 WIDTH,SCENE_HEIGHT,FPS=1280,720,30.
 # The scene fills the frame; text and the eye inset sit in a band below it, so no estimate is hidden.
@@ -22,6 +23,22 @@ ASSOCIATION_FIELDS=['output_frame','output_time_s','scene_frame','scene_host_bat
                    'host_delta_us','status','x_scene_px','y_scene_px','support_signed_distance_eye_px',
                    'role','target_id','target_x_native_px','target_y_native_px','repeated_scene_frame']
 DRAWN=('mapped_in_support','extrapolated')
+# What a calibration segment was for, as the Chinese captions of the console's 标定验证叠加视频 name it;
+# a role that is not listed is shown as its code.
+ROLE_ZH={'fit':'拟合点','validation_unseen':'独立检验点','validation_repeated_center':'检验点（重看中心）','postcheck_repeated_center':'复检（重看中心）',
+         'demo_not_fit':'示范点（不参与拟合）','instruction_or_transition':'讲解或过渡'}
+
+
+def status_line(i,status,delta,role='',target_id=''):
+    """The line under the legend of the English diagnostic overlays: the segment being looked at, the time,
+    where the estimate lies, and how far the eye sample is from the scene frame."""
+    return f"{(role+' '+target_id).strip()+' | ' if role else ''}t={i/FPS:.2f}s | {status} | host delta {delta/1000:+.2f}ms"
+
+
+def status_line_zh(i,status,delta,role='',target_id=''):
+    """The same line in Chinese. The target's code stays as it is, like the names on the object boxes."""
+    name=f"{ROLE_ZH.get(role,role)} {target_id}".strip()
+    return (f'{name} ｜ ' if name else '')+f't={i / FPS:.2f} 秒 ｜ {mapping_status_zh(status)} ｜ 眼帧时间差 {delta / 1000:+.2f} 毫秒'
 
 
 def support_hull(model,correspondences):
@@ -100,13 +117,17 @@ def calibration_context(mapping_path,recording):
             'accuracy_on_applied_frames':'unknown; these frames are not measured against any target'}
 
 
-def render(recording,eye,eyes,scenes,mapped,model,output,*,video,title,legend,footer,targets=None,segments=None,start_s=None,end_s=None,trail=0,progress=None):
+def render(recording,eye,eyes,scenes,mapped,model,output,*,video,title,legend,footer,targets=None,segments=None,start_s=None,end_s=None,trail=0,progress=None,chinese=False):
     """Encode a constant-frame-rate preview; each output frame names the nearest original samples.
 
     ``targets`` (one row per scene frame) and ``segments`` only add the detected target cross
     and the calibration role label. ``trail`` draws earlier estimates as a fading line; it is a
     display of past samples, never a smoothed or predicted position. The scene fills the top of
     each output frame unobstructed; the eye inset and captions occupy a band below it.
+    ``title``, ``legend`` and ``footer`` are the caller's, in its language; ``chinese`` draws them
+    with the caption font of the other videos and names the segment and the status in Chinese,
+    the way the console's 标定验证叠加视频 does. Without it the English diagnostic overlays come
+    out as they always did.
     """
     origin=scenes[0].host_batch_us
     selected=[s for s in scenes if (start_s is None or s.host_batch_us>=origin+start_s*1e6) and (end_s is None or s.host_batch_us<=origin+end_s*1e6)]
@@ -160,11 +181,18 @@ def render(recording,eye,eyes,scenes,mapped,model,output,*,video,title,legend,fo
                 inset=cv2.cvtColor(gray,cv2.COLOR_GRAY2BGR)
                 if row['status_2d']=='valid':cv2.ellipse(inset,tuple(round(float(row[k])) for k in ('pupil_x_px','pupil_y_px')),tuple(round(float(row[k])/2) for k in ('ellipse_axis0_px','ellipse_axis1_px')),float(row['ellipse_angle_deg']),0,360,(0,255,80),1,cv2.LINE_AA)
                 frame[SCENE_HEIGHT+2:SCENE_HEIGHT+2+INSET[1],0:INSET[0]]=cv2.resize(inset,INSET)
-                cv2.putText(frame,title,(TEXT_X,SCENE_HEIGHT+26),0,.65,(240,240,240),1,cv2.LINE_AA)
-                cv2.putText(frame,legend,(TEXT_X,SCENE_HEIGHT+50),0,.62,(0,230,255),1,cv2.LINE_AA)
-                status_text=f"{(role+' '+target_id).strip()+' | ' if role else ''}t={i/FPS:.2f}s | {status} | host delta {delta/1000:+.2f}ms"
-                cv2.putText(frame,status_text,(TEXT_X,SCENE_HEIGHT+76),0,.6,color,1,cv2.LINE_AA)
-                cv2.putText(frame,footer,(TEXT_X,SCENE_HEIGHT+102),0,.55,(220,220,220),1,cv2.LINE_AA)
+                if chinese:
+                    c=Captions(frame)
+                    c.text(title,(TEXT_X,SCENE_HEIGHT+8),19,bold=True)
+                    c.text(legend,(TEXT_X,SCENE_HEIGHT+34),17,(0,230,255))
+                    c.text(status_line_zh(i,status,delta,role,target_id),(TEXT_X,SCENE_HEIGHT+60),17,color)
+                    if footer:c.text(footer,(TEXT_X,SCENE_HEIGHT+88),15,(220,220,220))
+                    c.close()
+                else:
+                    cv2.putText(frame,title,(TEXT_X,SCENE_HEIGHT+26),0,.65,(240,240,240),1,cv2.LINE_AA)
+                    cv2.putText(frame,legend,(TEXT_X,SCENE_HEIGHT+50),0,.62,(0,230,255),1,cv2.LINE_AA)
+                    cv2.putText(frame,status_line(i,status,delta,role,target_id),(TEXT_X,SCENE_HEIGHT+76),0,.6,color,1,cv2.LINE_AA)
+                    cv2.putText(frame,footer,(TEXT_X,SCENE_HEIGHT+102),0,.55,(220,220,220),1,cv2.LINE_AA)
                 writer.write(frame);counts[status]+=1
                 if progress and (i % 30 == 0 or i+1 == count):progress(i+1,count)
                 table.writerow(dict(zip(ASSOCIATION_FIELDS,[i+1,i/FPS,scene.frame,scene.host_batch_us,(scene.host_batch_us-origin)/1e6,row['frame'],row['host_batch_us'],delta,status,
@@ -246,10 +274,10 @@ def render_validation(recording,eye_run,mapping_path,recovery,method,output):
     output.mkdir(parents=True,exist_ok=False)
     mapped,_=map_eye_samples(model,hull,eye,output/'gaze_samples.csv')
     summary=render(recording,eye,eyes,scenes,mapped,model,output,video='calibrated_scene_overlay.mp4',
-                   targets=targets,segments=segments,title='CALIBRATION VALIDATION | YELLOW: estimate | CYAN: target',
-                   legend='Orange dashed: outside the support of the fitted points',
-                   footer=f"{len(model['fit_target_ids'])}-point {model['kind']} fit. Timestamp delta is host receipt, not exposure sync.",
-                   progress=lambda done,total:print(f'progress validation {done} {total}',flush=True))
+                   targets=targets,segments=segments,title='标定验证 ｜ 黄色：注视估计 ｜ 青色：标定目标',
+                   legend='橙色虚线圈：估计点落在拟合点的范围之外',
+                   footer=f"{len(model['fit_target_ids'])} 点{KIND_ZH.get(model['kind'],model['kind'])}拟合。时间差是场景帧和所用眼帧到达主机的时间之差，不是曝光同步。",
+                   progress=lambda done,total:print(f'progress validation {done} {total}',flush=True),chinese=True)
     if not any(summary['preview_status_counts'].get(status) for status in DRAWN):
         raise ValueError('场景画面没有匹配到可绘制的注视估计。')
     summary['size_px']=[WIDTH,HEIGHT]

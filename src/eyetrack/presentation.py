@@ -30,17 +30,12 @@ from .diagnostics import _number,_status
 from .parallel import _end_with_parent,allow_pool,pipelined,worker_count
 from .recording import read_index,read_jpeg,write_image
 from .scene_demo import nearest_index
-from .zh import Captions,shade
+from .zh import Captions,shade,STATUS_ZH,KIND_ZH,zh_status
 
 FPS=30.
 WHITE=(235,235,235);MUTED=(165,165,165);GREEN=(60,230,80);ORANGE=(40,165,245);GREY=(150,150,150)
 ELLIPSE=(0,255,80)
 PUPIL_VIDEO='01_二维瞳孔椭圆.mp4';MODEL_VIDEO='02_三维眼模型.mp4';GAZE_VIDEO='03_场景注视叠加.mp4'
-STATUS_ZH={'valid':'有效','low_confidence':'置信度低','implausible_axes':'椭圆轴长不合理','invalid_ellipse':'椭圆无效','nonfinite_detection':'数值无效',
-           'center_out_of_frame':'中心出画','processing_error':'处理异常','not_processed':'未处理','model_estimate':'模型估计','warmup_estimate':'预热中',
-           'post_gap_estimate':'间隙后首次估计','invalid_2d':'二维检测无效','invalid_model_geometry':'模型几何无效','nonfinite_model':'数值无效',
-           'model_out_of_range':'超出模型范围','low_3d_detection_confidence':'三维检测置信度低','not_requested':'未请求'}
-KIND_ZH={'affine':'仿射','quadratic':'二阶'}
 # Settings of the live preview this look is taken from; lengths are pixels of a 1280-px-wide scene.
 BUBBLE={'radius':72.,'follow_speed':12.,'trail_ms':200.,'glow':32.,'wobble':6.}
 MAX_POINTS=14;HISTORY_STEP_S=.014;SUBSTEP_S=1/240
@@ -54,12 +49,6 @@ HOLD_OPACITY=.5
 # Rim and glow colour of the bubble in RGB: the same for every sample that can be drawn.
 AMBER=(np.array([1.,.80,.45]),np.array([1.,.58,.20]))
 INK=np.array([.005,.009,.015])
-
-
-def zh_status(code):
-    """Chinese name of a status code; less common codes keep the English in brackets."""
-    if code in ('valid','model_estimate'):return STATUS_ZH[code]
-    return f'{STATUS_ZH[code]}（{code}）' if code in STATUS_ZH else code
 
 
 def cfr_rows(eye,fps=FPS):

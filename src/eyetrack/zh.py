@@ -13,6 +13,26 @@ from PIL import Image, ImageDraw, ImageFont
 REGULAR = 'C:/Windows/Fonts/msyh.ttc'
 BOLD = 'C:/Windows/Fonts/msyhbd.ttc'
 
+# Status codes and model kinds as captions name them; the data files keep the codes.
+STATUS_ZH = {'valid': '有效', 'low_confidence': '置信度低', 'implausible_axes': '椭圆轴长不合理', 'invalid_ellipse': '椭圆无效',
+             'nonfinite_detection': '数值无效', 'center_out_of_frame': '中心出画', 'processing_error': '处理异常', 'not_processed': '未处理',
+             'model_estimate': '模型估计', 'warmup_estimate': '预热中', 'post_gap_estimate': '间隙后首次估计', 'invalid_2d': '二维检测无效',
+             'invalid_model_geometry': '模型几何无效', 'nonfinite_model': '数值无效', 'model_out_of_range': '超出模型范围',
+             'low_3d_detection_confidence': '三维检测置信度低', 'not_requested': '未请求'}
+MAPPING_ZH = {'mapped_in_support': '标定范围内', 'extrapolated': '外推', 'out_of_scene': '出画', 'time_uncertain': '眼帧与场景帧时间差过大'}
+KIND_ZH = {'affine': '仿射', 'quadratic': '二阶'}
+
+
+def zh_status(code):
+    """Chinese name of a status code; less common codes keep the English in brackets."""
+    if code in ('valid', 'model_estimate'): return STATUS_ZH[code]
+    return f'{STATUS_ZH[code]}（{code}）' if code in STATUS_ZH else code
+
+
+def mapping_status_zh(code):
+    """The same for where a gaze estimate lies; a missing pupil falls back to the eye detection's status."""
+    return MAPPING_ZH.get(code, zh_status(code))
+
 
 @lru_cache(maxsize=None)
 def font(size: float, bold: bool = False) -> ImageFont.FreeTypeFont:
